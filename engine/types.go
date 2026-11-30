@@ -10,16 +10,27 @@ const (
 
 // JobRequest represents a generation or control command sent to the worker.
 type JobRequest struct {
-	ID             string  `json:"id,omitempty"`
-	Prompt         string  `json:"prompt,omitempty"`
-	NegativePrompt string  `json:"negative_prompt,omitempty"`
-	Width          int     `json:"width,omitzero"`
-	Height         int     `json:"height,omitzero"`
-	Steps          int     `json:"steps,omitzero"`
-	CFGScale       float64 `json:"cfg_scale,omitzero"`
-	Seed           int64   `json:"seed,omitzero"`
-	OutputPath     string  `json:"output_path,omitempty"`
-	Command        string  `json:"command,omitempty"`
+	ID               string  `json:"id,omitempty"`
+	Prompt           string  `json:"prompt,omitempty"`
+	NegativePrompt   string  `json:"negative_prompt,omitempty"`
+	Width            int     `json:"width,omitzero"`
+	Height           int     `json:"height,omitzero"`
+	Steps            int     `json:"steps,omitzero"`
+	CFGScale         float64 `json:"cfg_scale,omitzero"`
+	Seed             int64   `json:"seed,omitzero"`
+	OutputPath       string  `json:"output_path,omitempty"`
+	StyleImagePath   string  `json:"style_image_path,omitempty"`
+	StyleStrength    float64 `json:"style_strength,omitzero"`
+	SubjectImagePath string  `json:"subject_image_path,omitempty"`
+	SubjectStrength  float64 `json:"subject_strength,omitzero"`
+	StyleLayoutRatio float64 `json:"style_layout_ratio,omitzero"`
+	IPRepoID         string  `json:"ip_repo_id,omitempty"`
+	IPSubfolder      string  `json:"ip_subfolder,omitempty"`
+	IPWeightName     string  `json:"ip_weight_name,omitempty"`
+	IPFaceWeightName string  `json:"ip_face_weight_name,omitempty"`
+	IPEncoderFolder  string  `json:"ip_encoder_folder,omitempty"`
+	IPCacheDir       string  `json:"ip_cache_dir,omitempty"`
+	Command          string  `json:"command,omitempty"`
 }
 
 // JobResult represents the completion or error payload returned by the worker.
@@ -39,12 +50,13 @@ type JobResult struct {
 
 // JobProgress represents streaming step updates emitted during generation.
 type JobProgress struct {
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Step       int    `json:"step"`
-	TotalSteps int    `json:"total_steps"`
-	Percentage int    `json:"percentage"`
-	Preview    string `json:"preview,omitempty"`
+	ID           string `json:"id"`
+	Status       string `json:"status"`
+	Step         int    `json:"step"`
+	TotalSteps   int    `json:"total_steps"`
+	Percentage   int    `json:"percentage"`
+	Preview      string `json:"preview,omitempty"`
+	StageMessage string `json:"stage_message,omitempty"`
 }
 
 // Config specifies all externalized paths, devices, and timeouts for Manager.

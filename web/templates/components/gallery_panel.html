@@ -2,9 +2,18 @@
 <section class="panel gallery-panel">
   <div class="gallery-toolbar">
     <div class="toolbar-left">
-      <h2 class="panel-title">Asset Showcase</h2>
-      <span id="galleryCount" class="count-badge">0 items</span>
+      <div class="center-tabs-nav" role="tablist">
+        <button type="button" id="centerTabSession" class="center-tab-btn active" data-center-tab="session" role="tab" aria-selected="true">
+          <span>✨ Studio Session</span>
+          <span id="sessionCountBadge" class="tab-count-pill">0</span>
+        </button>
+        <button type="button" id="centerTabGallery" class="center-tab-btn" data-center-tab="gallery" role="tab" aria-selected="false">
+          <span>🖼️ Gallery</span>
+          <span id="galleryCountBadge" class="tab-count-pill hidden">0</span>
+        </button>
+      </div>
     </div>
+
     <div class="toolbar-actions">
       <button type="button" id="selectAllBtn" class="btn-subtle">Select All</button>
       <button type="button" id="deselectAllBtn" class="btn-subtle">Deselect</button>
@@ -28,13 +37,29 @@
     </div>
   </div>
 
-  <div id="galleryGrid" class="gallery-grid"></div>
+  <!-- ============================================ -->
+  <!-- TAB 1: CURRENT SESSION OUTPUT (DEFAULT)      -->
+  <!-- ============================================ -->
+  <div id="sessionPane" class="center-tab-pane active">
+    <div id="sessionGrid" class="gallery-grid"></div>
+    <div id="emptySession" class="empty-state">
+      <div class="empty-icon">🎨</div>
+      <h3 class="empty-title">Ready for New Creations</h3>
+      <p class="empty-desc">Only artworks generated during this session appear here. Switch to the <strong>Gallery</strong> tab anytime to browse previous date folders.</p>
+    </div>
+  </div>
 
-  <!-- Empty State outside grid to preserve DOM element -->
-  <div id="emptyGallery" class="empty-state">
-    <div class="empty-icon">🎨</div>
-    <h3 class="empty-title">Your Studio Canvas is Empty</h3>
-    <p class="empty-desc">Enter a prompt on the left and hit <strong>Generate Artwork</strong> to start rendering commercial art sets.</p>
+  <!-- ============================================ -->
+  <!-- TAB 2: SAVED GALLERY (LAZY LOADED BY DATE)   -->
+  <!-- ============================================ -->
+  <div id="galleryPane" class="center-tab-pane hidden">
+    <div id="dateFilterBar" class="date-filter-bar hidden"></div>
+    <div id="galleryGrid" class="gallery-grid"></div>
+    <div id="emptyGallery" class="empty-state hidden">
+      <div class="empty-icon">📂</div>
+      <h3 class="empty-title">No Saved Artworks Found</h3>
+      <p class="empty-desc">Generated images are automatically organized by date inside <code>output/DD.MM.YYYY/</code>.</p>
+    </div>
   </div>
 </section>
 {{ end }}

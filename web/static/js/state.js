@@ -3,7 +3,11 @@
 export const state = {
   status: { ready: false, device: '', model: '' },
   presets: [],
+  sessionImages: [],
   gallery: [],
+  galleryLoaded: false,
+  activeCenterTab: 'session',
+  selectedDateFolder: 'all',
   selectedFiles: new Set(),
   isGenerating: false,
   isExporting: false,

@@ -1,9 +1,14 @@
-import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=12';
+import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=15';
 
-export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected) {
-  const grid = document.getElementById('galleryGrid');
-  const countBadge = document.getElementById('galleryCount');
-  const emptyState = document.getElementById('emptyGallery');
+let openLightboxHandler = null;
+let requestGalleryLoadHandler = null;
+
+export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected, onRequestGalleryLoad) {
+  openLightboxHandler = onOpenLightbox;
+  requestGalleryLoadHandler = onRequestGalleryLoad;
+
+  const tabSessionBtn = document.getElementById('centerTabSession');
+  const tabGalleryBtn = document.getElementById('centerTabGallery');
   const selectAllBtn = document.getElementById('selectAllBtn');
   const deselectAllBtn = document.getElementById('deselectAllBtn');
   const deleteBtn = document.getElementById('deleteSelectedBtn');
@@ -11,9 +16,12 @@ export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected) {
   const exportBtn = document.getElementById('openExportBtn');
   const exportLabel = document.getElementById('exportBtnLabel');
 
+  tabSessionBtn?.addEventListener('click', () => switchCenterTab('session'));
+  tabGalleryBtn?.addEventListener('click', () => switchCenterTab('gallery'));
+
   selectAllBtn.addEventListener('click', () => {
-    const allFiles = state.gallery.map(img => img.filename);
-    selectAll(allFiles);
+    const visible = getActiveTabImages();
+    selectAll(visible.map(img => img.filename));
   });
 
   deselectAllBtn.addEventListener('click', () => {
@@ -26,9 +34,8 @@ export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected) {
       if (selected.length === 0) return;
 
       const confirmMsg = selected.length === 1
-        ? `Are you sure you want to permanently delete this artwork?`
+        ? 'Are you sure you want to permanently delete this artwork?'
         : `Are you sure you want to permanently delete ${selected.length} selected artworks?`;
-
       if (!window.confirm(confirmMsg)) return;
 
       if (onDeleteSelected) {
@@ -58,93 +65,196 @@ export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected) {
     exportBtn.disabled = count === 0;
     exportLabel.textContent = `Package Selected (${count})`;
 
-    if (deleteBtn) {
-      deleteBtn.disabled = count === 0;
-    }
-    if (deleteLabel) {
-      deleteLabel.textContent = count > 0 ? `Delete (${count})` : 'Delete';
-    }
+    if (deleteBtn) deleteBtn.disabled = count === 0;
+    if (deleteLabel) deleteLabel.textContent = count > 0 ? `Delete (${count})` : 'Delete';
 
-    // Update active class on cards
-    document.querySelectorAll('.gallery-card').forEach(card => {
-      const filename = card.dataset.filename;
-      if (selected.includes(filename)) {
-        card.classList.add('selected');
-      } else {
-        card.classList.remove('selected');
-      }
+    document.querySelectorAll('.gallery-card[data-filename]').forEach(card => {
+      card.classList.toggle('selected', selected.includes(card.dataset.filename));
     });
   }
 }
 
-export function renderGallery(images, onOpenLightbox) {
-  const grid = document.getElementById('galleryGrid');
-  const countBadge = document.getElementById('galleryCount');
-  const emptyState = document.getElementById('emptyGallery');
+export async function switchCenterTab(tabName) {
+  state.activeCenterTab = tabName === 'gallery' ? 'gallery' : 'session';
 
-  if (!images || images.length === 0) {
-    if (emptyState) emptyState.classList.remove('hidden');
-    if (countBadge) countBadge.textContent = '0 items';
-    if (grid) grid.innerHTML = '';
-    return;
+  const tabSessionBtn = document.getElementById('centerTabSession');
+  const tabGalleryBtn = document.getElementById('centerTabGallery');
+  const sessionPane = document.getElementById('sessionPane');
+  const galleryPane = document.getElementById('galleryPane');
+
+  const isGallery = state.activeCenterTab === 'gallery';
+  tabSessionBtn?.classList.toggle('active', !isGallery);
+  tabSessionBtn?.setAttribute('aria-selected', String(!isGallery));
+  tabGalleryBtn?.classList.toggle('active', isGallery);
+  tabGalleryBtn?.setAttribute('aria-selected', String(isGallery));
+
+  sessionPane?.classList.toggle('hidden', isGallery);
+  galleryPane?.classList.toggle('hidden', !isGallery);
+
+  if (isGallery && requestGalleryLoadHandler) {
+    await requestGalleryLoadHandler();
+  }
+}
+
+function getFilteredGalleryImages() {
+  if (state.selectedDateFolder === 'all') {
+    return state.gallery;
+  }
+  return state.gallery.filter(img => img.date_folder === state.selectedDateFolder);
+}
+
+function getActiveTabImages() {
+  return state.activeCenterTab === 'gallery'
+    ? getFilteredGalleryImages()
+    : state.sessionImages;
+}
+
+export function renderSession(images, onOpenLightbox = openLightboxHandler) {
+  const grid = document.getElementById('sessionGrid');
+  const badge = document.getElementById('sessionCountBadge');
+  const emptyState = document.getElementById('emptySession');
+  const hasLive = Boolean(document.getElementById('liveGeneratingCard'));
+
+  const list = images || [];
+  if (badge) badge.textContent = String(list.length);
+
+  if (!grid) return;
+  const liveCard = document.getElementById('liveGeneratingCard');
+  grid.innerHTML = '';
+  if (liveCard) {
+    grid.appendChild(liveCard);
   }
 
-  if (emptyState) emptyState.classList.add('hidden');
-  if (countBadge) countBadge.textContent = `${images.length} items`;
-  if (grid) grid.innerHTML = '';
+  if (list.length === 0 && !hasLive) {
+    emptyState?.classList.remove('hidden');
+    return;
+  }
+  emptyState?.classList.add('hidden');
+  list.forEach(img => grid.appendChild(buildArtworkCard(img, onOpenLightbox, false)));
+}
 
-  images.forEach(img => {
-    const card = document.createElement('div');
-    const filename = img.filename || '';
-    card.className = `gallery-card ${state.selectedFiles.has(filename) ? 'selected' : ''}`;
-    card.dataset.filename = filename;
+export function renderGallery(images, onOpenLightbox = openLightboxHandler) {
+  const grid = document.getElementById('galleryGrid');
+  const badge = document.getElementById('galleryCountBadge');
+  const emptyState = document.getElementById('emptyGallery');
 
-    const width = img.width || 1024;
-    const height = img.height || 1024;
-    const prompt = img.prompt || 'Artwork';
-    const url = img.url || '';
-    const elapsedText = (typeof img.elapsed_seconds === 'number' && !isNaN(img.elapsed_seconds) && img.elapsed_seconds > 0)
-      ? `${img.elapsed_seconds.toFixed(1)}s`
-      : 'Done';
+  const allItems = images || [];
+  if (badge) {
+    badge.textContent = String(allItems.length);
+    badge.classList.remove('hidden');
+  }
 
-    card.innerHTML = `
-      <div class="card-img-wrap">
-        <div class="card-checkbox" title="Select for packaging">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-        </div>
-        <img class="card-img" src="${url}" alt="${prompt}" loading="lazy">
-      </div>
-      <div class="card-info">
-        <div class="card-prompt" title="${prompt}">${prompt}</div>
-        <div class="card-meta">
-          <span>${width}x${height}</span>
-          <span>${elapsedText}</span>
-        </div>
-      </div>
-    `;
+  renderDateFilterBar(allItems, onOpenLightbox);
+  const filtered = getFilteredGalleryImages();
 
-    // Checkbox click
-    const checkbox = card.querySelector('.card-checkbox');
-    checkbox.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleSelection(img.filename);
-    });
+  if (!grid) return;
+  grid.innerHTML = '';
 
-    // Card click opens Lightbox
-    card.addEventListener('click', () => {
-      onOpenLightbox(img);
-    });
+  if (filtered.length === 0) {
+    emptyState?.classList.remove('hidden');
+    return;
+  }
+  emptyState?.classList.add('hidden');
+  filtered.forEach(img => grid.appendChild(buildArtworkCard(img, onOpenLightbox, true)));
+}
 
-    grid.appendChild(card);
+function renderDateFilterBar(allItems, onOpenLightbox) {
+  const bar = document.getElementById('dateFilterBar');
+  if (!bar) return;
+
+  const folders = Array.from(new Set(allItems.map(i => i.date_folder).filter(Boolean)));
+  if (folders.length === 0) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  if (state.selectedDateFolder !== 'all' && !folders.includes(state.selectedDateFolder)) {
+    state.selectedDateFolder = 'all';
+  }
+
+  bar.classList.remove('hidden');
+  bar.innerHTML = '';
+
+  const allChip = createDateChip(`All Dates (${allItems.length})`, 'all', onOpenLightbox);
+  bar.appendChild(allChip);
+
+  folders.forEach(folder => {
+    const count = allItems.filter(i => i.date_folder === folder).length;
+    bar.appendChild(createDateChip(`📅 ${folder} (${count})`, folder, onOpenLightbox));
   });
 }
 
+function createDateChip(label, folderKey, onOpenLightbox) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `date-chip ${state.selectedDateFolder === folderKey ? 'active' : ''}`;
+  btn.textContent = label;
+  btn.addEventListener('click', () => {
+    state.selectedDateFolder = folderKey;
+    renderGallery(state.gallery, onOpenLightbox);
+  });
+  return btn;
+}
+
+function buildArtworkCard(img, onOpenLightbox, showDateBadge) {
+  const card = document.createElement('div');
+  const filename = img.filename || '';
+  card.className = `gallery-card ${state.selectedFiles.has(filename) ? 'selected' : ''}`;
+  card.dataset.filename = filename;
+
+  const width = img.width || 1024;
+  const height = img.height || 1024;
+  const prompt = img.prompt || 'Artwork';
+  const url = img.url || '';
+  const rightMeta = resolveCardMetaBadge(img, showDateBadge);
+
+  card.innerHTML = `
+    <div class="card-img-wrap">
+      <div class="card-checkbox" title="Select for packaging">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </div>
+      <img class="card-img" src="${url}" alt="${prompt}" loading="lazy">
+    </div>
+    <div class="card-info">
+      <div class="card-prompt" title="${prompt}">${prompt}</div>
+      <div class="card-meta">
+        <span>${width}x${height}</span>
+        ${rightMeta}
+      </div>
+    </div>
+  `;
+
+  const checkbox = card.querySelector('.card-checkbox');
+  checkbox.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleSelection(filename);
+  });
+
+  card.addEventListener('click', () => {
+    if (onOpenLightbox) onOpenLightbox(img);
+  });
+  return card;
+}
+
+function resolveCardMetaBadge(img, showDateBadge) {
+  if (typeof img.elapsed_seconds === 'number' && !isNaN(img.elapsed_seconds) && img.elapsed_seconds > 0) {
+    return `<span>${img.elapsed_seconds.toFixed(1)}s</span>`;
+  }
+  if (showDateBadge && img.date_folder) {
+    return `<span class="card-date-badge">${img.date_folder}</span>`;
+  }
+  return '<span>Saved</span>';
+}
+
 export function createLiveCard(prompt, batchIndex = 1, batchTotal = 1) {
-  const grid = document.getElementById('galleryGrid');
-  const emptyState = document.getElementById('emptyGallery');
-  if (emptyState) emptyState.classList.add('hidden');
+  if (state.activeCenterTab !== 'session') {
+    switchCenterTab('session');
+  }
+  const grid = document.getElementById('sessionGrid');
+  const emptyState = document.getElementById('emptySession');
+  emptyState?.classList.add('hidden');
 
   removeLiveCard();
 
@@ -176,7 +286,7 @@ export function createLiveCard(prompt, batchIndex = 1, batchTotal = 1) {
     </div>
   `;
 
-  grid.prepend(card);
+  grid?.prepend(card);
 }
 
 export function updateLiveProgress(data) {
@@ -193,18 +303,25 @@ export function updateLiveProgress(data) {
   const statusText = document.getElementById('liveStatusText');
   const promptText = document.getElementById('livePromptText');
 
-  const batchText = (data.batch_total && data.batch_total > 1) 
-    ? ` · Item ${data.batch_index}/${data.batch_total}` 
+  const batchText = (data.batch_total && data.batch_total > 1)
+    ? ` · Item ${data.batch_index}/${data.batch_total}`
     : '';
 
-  if (stepBadge) stepBadge.textContent = `Step ${data.step}/${data.total_steps}${batchText}`;
-  if (pctBadge) pctBadge.textContent = `${data.percentage}%`;
-  if (bar) bar.style.width = `${Math.max(5, data.percentage)}%`;
-  if (statusText) statusText.textContent = `Denoising (${data.percentage}%)`;
+  if (data.stage_message) {
+    if (stepBadge) stepBadge.textContent = data.stage_message;
+    if (pctBadge) pctBadge.textContent = `${data.percentage || 0}%`;
+    if (bar) bar.style.width = `${Math.max(5, data.percentage || 5)}%`;
+    if (statusText) statusText.textContent = data.stage_message;
+  } else {
+    if (stepBadge) stepBadge.textContent = `Step ${data.step}/${data.total_steps}${batchText}`;
+    if (pctBadge) pctBadge.textContent = `${data.percentage}%`;
+    if (bar) bar.style.width = `${Math.max(5, data.percentage)}%`;
+    if (statusText) statusText.textContent = `Denoising (${data.percentage}%)`;
+  }
 
   if (promptText && data.prompt) {
-    const batchLabel = (data.batch_total && data.batch_total > 1) 
-      ? ` (${data.batch_index}/${data.batch_total})` 
+    const batchLabel = (data.batch_total && data.batch_total > 1)
+      ? ` (${data.batch_index}/${data.batch_total})`
       : '';
     promptText.textContent = `Rendering${batchLabel}: ${data.prompt}`;
     promptText.title = data.prompt;
@@ -220,4 +337,3 @@ export function removeLiveCard() {
   const existing = document.getElementById('liveGeneratingCard');
   if (existing) existing.remove();
 }
-

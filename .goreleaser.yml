@@ -40,6 +40,7 @@ archives:
       - pyproject.toml
       - config/*
       - styles/*
+      - negatives/*
       - engine/*.py
       - web/**/*
 

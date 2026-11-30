@@ -22,13 +22,9 @@ build/
 env/
 venv/
 
-# Generated Outputs
-output/images/*
-!output/images/.gitkeep
-output/bundles/*
-!output/bundles/.gitkeep
-output/*.jpg
-output/*.png
+# Generated Outputs (organized by DD.MM.YYYY date folders)
+output/*
+!output/.gitkeep
 test_inference_mode.jpg
 
 # AI Model Weights & Checkpoints (keep folder structure only)
@@ -39,6 +35,9 @@ models/OpenVINO/*
 !models/Stable-diffusion/
 models/Stable-diffusion/*
 !models/Stable-diffusion/.gitkeep
+!models/IP-Adapter/
+models/IP-Adapter/*
+!models/IP-Adapter/.gitkeep
 
 # Environment & Secrets
 .env

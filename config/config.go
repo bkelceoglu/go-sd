@@ -14,6 +14,7 @@ type Settings struct {
 	Server      Server      `json:"server"`
 	Paths       Paths       `json:"paths"`
 	Engine      Engine      `json:"engine"`
+	IPAdapter   IPAdapter   `json:"ip_adapter"`
 	HuggingFace HuggingFace `json:"huggingface"`
 	Export      Export      `json:"export"`
 }
@@ -31,13 +32,16 @@ type Server struct {
 
 // Paths defines configurable workspace directories and worker scripts.
 type Paths struct {
-	StylesDir      string `json:"styles_dir"`
-	WebDir         string `json:"web_dir"`
-	OutputDir      string `json:"output_dir"`
-	SafetensorsDir string `json:"safetensors_dir"`
-	OpenVINODir    string `json:"openvino_dir"`
-	WorkerScript   string `json:"worker_script"`
-	OpenVINOWorker string `json:"openvino_worker"`
+	StylesDir        string `json:"styles_dir"`
+	NegativesDir     string `json:"negatives_dir"`
+	WebDir           string `json:"web_dir"`
+	OutputDir        string `json:"output_dir"`
+	DateFolderLayout string `json:"date_folder_layout"`
+	SafetensorsDir   string `json:"safetensors_dir"`
+	OpenVINODir      string `json:"openvino_dir"`
+	IPAdapterDir     string `json:"ip_adapter_dir"`
+	WorkerScript     string `json:"worker_script"`
+	OpenVINOWorker   string `json:"openvino_worker"`
 }
 
 // Engine defines inference backend defaults and lifecycle timeouts.
@@ -49,6 +53,19 @@ type Engine struct {
 	LoadTimeoutSec        int    `json:"load_timeout_sec"`
 	UnloadTimeoutMs       int    `json:"unload_timeout_ms"`
 	KillTimeoutMs         int    `json:"kill_timeout_ms"`
+}
+
+// IPAdapter defines externalized model coordinates and strength defaults for style/subject conditioning.
+type IPAdapter struct {
+	RepoID                 string  `json:"repo_id"`
+	Subfolder              string  `json:"subfolder"`
+	WeightName             string  `json:"weight_name"`
+	FaceWeightName         string  `json:"face_weight_name"`
+	ImageEncoderFolder     string  `json:"image_encoder_folder"`
+	DefaultStyleStrength   float64 `json:"default_style_strength"`
+	DefaultSubjectStrength float64 `json:"default_subject_strength"`
+	StyleLayoutRatio       float64 `json:"style_layout_ratio"`
+	MaxUploadMB            int     `json:"max_upload_mb"`
 }
 
 // HuggingFace defines Hub API endpoints, pagination limits, and filters.
@@ -90,6 +107,7 @@ func Default() Settings {
 		Server:      defaultServer(),
 		Paths:       defaultPaths(),
 		Engine:      defaultEngine(),
+		IPAdapter:   defaultIPAdapter(),
 		HuggingFace: defaultHuggingFace(),
 		Export:      defaultExport(),
 	}
@@ -137,13 +155,30 @@ func defaultServer() Server {
 
 func defaultPaths() Paths {
 	return Paths{
-		StylesDir:      "styles",
-		WebDir:         "web",
-		OutputDir:      "output",
-		SafetensorsDir: filepath.Join("models", "Stable-diffusion"),
-		OpenVINODir:    filepath.Join("models", "OpenVINO"),
-		WorkerScript:   filepath.Join("engine", "worker.py"),
-		OpenVINOWorker: filepath.Join("engine", "openvino_worker.py"),
+		StylesDir:        "styles",
+		NegativesDir:     "negatives",
+		WebDir:           "web",
+		OutputDir:        "output",
+		DateFolderLayout: "02.01.2006",
+		SafetensorsDir:   filepath.Join("models", "Stable-diffusion"),
+		OpenVINODir:      filepath.Join("models", "OpenVINO"),
+		IPAdapterDir:     filepath.Join("models", "IP-Adapter"),
+		WorkerScript:     filepath.Join("engine", "worker.py"),
+		OpenVINOWorker:   filepath.Join("engine", "openvino_worker.py"),
+	}
+}
+
+func defaultIPAdapter() IPAdapter {
+	return IPAdapter{
+		RepoID:                 "h94/IP-Adapter",
+		Subfolder:              "sdxl_models",
+		WeightName:             "ip-adapter-plus_sdxl_vit-h.safetensors",
+		FaceWeightName:         "ip-adapter-plus-face_sdxl_vit-h.safetensors",
+		ImageEncoderFolder:     "models/image_encoder",
+		DefaultStyleStrength:   0.9,
+		DefaultSubjectStrength: 0.75,
+		StyleLayoutRatio:       0.45,
+		MaxUploadMB:            15,
 	}
 }
 
@@ -202,9 +237,21 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Server.DefaultHeight = cmp.Or(cfg.Server.DefaultHeight, def.Server.DefaultHeight)
 	cfg.Server.MaxRandomSeed = cmp.Or(cfg.Server.MaxRandomSeed, def.Server.MaxRandomSeed)
 	cfg.Paths.StylesDir = cmp.Or(cfg.Paths.StylesDir, def.Paths.StylesDir)
+	cfg.Paths.NegativesDir = cmp.Or(cfg.Paths.NegativesDir, def.Paths.NegativesDir)
 	cfg.Paths.WebDir = cmp.Or(cfg.Paths.WebDir, def.Paths.WebDir)
 	cfg.Paths.OutputDir = cmp.Or(cfg.Paths.OutputDir, def.Paths.OutputDir)
+	cfg.Paths.DateFolderLayout = cmp.Or(cfg.Paths.DateFolderLayout, def.Paths.DateFolderLayout)
 	cfg.Paths.SafetensorsDir = cmp.Or(cfg.Paths.SafetensorsDir, def.Paths.SafetensorsDir)
 	cfg.Paths.OpenVINODir = cmp.Or(cfg.Paths.OpenVINODir, def.Paths.OpenVINODir)
+	cfg.Paths.IPAdapterDir = cmp.Or(cfg.Paths.IPAdapterDir, def.Paths.IPAdapterDir)
+	cfg.IPAdapter.RepoID = cmp.Or(cfg.IPAdapter.RepoID, def.IPAdapter.RepoID)
+	cfg.IPAdapter.Subfolder = cmp.Or(cfg.IPAdapter.Subfolder, def.IPAdapter.Subfolder)
+	cfg.IPAdapter.WeightName = cmp.Or(cfg.IPAdapter.WeightName, def.IPAdapter.WeightName)
+	cfg.IPAdapter.FaceWeightName = cmp.Or(cfg.IPAdapter.FaceWeightName, def.IPAdapter.FaceWeightName)
+	cfg.IPAdapter.ImageEncoderFolder = cmp.Or(cfg.IPAdapter.ImageEncoderFolder, def.IPAdapter.ImageEncoderFolder)
+	cfg.IPAdapter.DefaultStyleStrength = cmp.Or(cfg.IPAdapter.DefaultStyleStrength, def.IPAdapter.DefaultStyleStrength)
+	cfg.IPAdapter.DefaultSubjectStrength = cmp.Or(cfg.IPAdapter.DefaultSubjectStrength, def.IPAdapter.DefaultSubjectStrength)
+	cfg.IPAdapter.StyleLayoutRatio = cmp.Or(cfg.IPAdapter.StyleLayoutRatio, def.IPAdapter.StyleLayoutRatio)
+	cfg.IPAdapter.MaxUploadMB = cmp.Or(cfg.IPAdapter.MaxUploadMB, def.IPAdapter.MaxUploadMB)
 	cfg.HuggingFace.BaseURL = cmp.Or(cfg.HuggingFace.BaseURL, def.HuggingFace.BaseURL)
 }

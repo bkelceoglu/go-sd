@@ -50,7 +50,8 @@ export function openLightbox(img) {
   timeEl.textContent = elapsedStr;
 
   dlBtn.href = img.url || '';
-  dlBtn.download = img.filename || 'artwork.jpg';
+  const baseFilename = (img.filename || 'artwork.jpg').split('/').pop();
+  dlBtn.download = baseFilename || 'artwork.jpg';
 
   modal.classList.remove('hidden');
 }

@@ -24,31 +24,38 @@ var _ EngineSupervisor = (*engine.Manager)(nil)
 
 // ServerDeps bundles dependencies and resolved settings for NewServer.
 type ServerDeps struct {
-	Manager    EngineSupervisor
-	Exporter   *Exporter
-	Downloader *HFDownloader
-	Styles     *StyleStore
-	ServerCfg  config.Server
-	PathsCfg   config.Paths
+	Manager      EngineSupervisor
+	Exporter     *Exporter
+	Downloader   *HFDownloader
+	Styles       *StyleStore
+	Negatives    *NegativeStore
+	ServerCfg    config.Server
+	PathsCfg     config.Paths
+	IPAdapterCfg config.IPAdapter
 }
 
 // GenerationRequest encapsulates image generation parameters submitted from the UI.
 type GenerationRequest struct {
-	Prompt         string  `json:"prompt"`
-	NegativePrompt string  `json:"negative_prompt"`
-	PresetID       string  `json:"preset_id"`
-	Width          int     `json:"width"`
-	Height         int     `json:"height"`
-	Steps          int     `json:"steps"`
-	CFGScale       float64 `json:"cfg_scale"`
-	Seed           int64   `json:"seed"`
-	BatchCount     int     `json:"batch_count"`
+	Prompt           string  `json:"prompt"`
+	NegativePrompt   string  `json:"negative_prompt"`
+	PresetID         string  `json:"preset_id"`
+	Width            int     `json:"width"`
+	Height           int     `json:"height"`
+	Steps            int     `json:"steps"`
+	CFGScale         float64 `json:"cfg_scale"`
+	Seed             int64   `json:"seed"`
+	BatchCount       int     `json:"batch_count"`
+	StyleImageData   string  `json:"style_image_data,omitempty"`
+	StyleStrength    float64 `json:"style_strength,omitzero"`
+	SubjectImageData string  `json:"subject_image_data,omitempty"`
+	SubjectStrength  float64 `json:"subject_strength,omitzero"`
 }
 
 // GeneratedImage represents metadata of an artwork rendered or stored on disk.
 type GeneratedImage struct {
 	ID             string    `json:"id"`
 	Filename       string    `json:"filename"`
+	DateFolder     string    `json:"date_folder,omitempty"`
 	URL            string    `json:"url"`
 	Prompt         string    `json:"prompt"`
 	NegativePrompt string    `json:"negative_prompt,omitempty"`

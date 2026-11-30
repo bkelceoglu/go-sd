@@ -179,6 +179,43 @@ func assignINIField(target *StylePreset, line string) {
 	}
 }
 
+// NegativePreset defines a reusable negative prompt template loaded from negatives/.
+type NegativePreset struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	NegativePrompt string `json:"negative_prompt"`
+}
+
+// NegativeStore loads negative presets dynamically from JSON and INI files on disk.
+type NegativeStore struct {
+	store *StyleStore
+}
+
+// NewNegativeStore creates a NegativeStore backed by negativesDir.
+func NewNegativeStore(negativesDir string) *NegativeStore {
+	return &NegativeStore{store: NewStyleStore(negativesDir)}
+}
+
+// Presets reads all .json and .ini negative presets sorted by filename.
+func (n *NegativeStore) Presets() ([]NegativePreset, error) {
+	if n == nil || n.store == nil {
+		return []NegativePreset{}, nil
+	}
+	raw, err := n.store.Presets()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NegativePreset, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, NegativePreset{
+			ID:             p.ID,
+			Name:           p.Name,
+			NegativePrompt: p.NegativePrompt,
+		})
+	}
+	return out, nil
+}
+
 // ExpandWildcards resolves `{optionA|optionB}` tokens randomly using math/rand/v2.
 func ExpandWildcards(prompt string) string {
 	return wildcardRegex.ReplaceAllStringFunc(prompt, func(match string) string {

@@ -6,15 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +24,9 @@ import (
 
 type batchRunSpec struct {
 	req        GenerationRequest
-	imagesDir  string
+	refs       stagedReferences
+	dateFolder string
+	targetDir  string
 	index      int
 	batchTotal int
 	sendEvent  func(any)
@@ -33,13 +34,15 @@ type batchRunSpec struct {
 
 // Server coordinates HTTP routing, HTML template rendering, and Studio APIs.
 type Server struct {
-	manager    EngineSupervisor
-	exporter   *Exporter
-	downloader *HFDownloader
-	styles     *StyleStore
-	serverCfg  config.Server
-	pathsCfg   config.Paths
-	tmpl       *template.Template
+	manager      EngineSupervisor
+	exporter     *Exporter
+	downloader   *HFDownloader
+	styles       *StyleStore
+	negatives    *NegativeStore
+	serverCfg    config.Server
+	pathsCfg     config.Paths
+	ipAdapterCfg config.IPAdapter
+	tmpl         *template.Template
 }
 
 // NewServer initializes a Studio HTTP server from externalized dependencies.
@@ -49,13 +52,15 @@ func NewServer(deps ServerDeps) (*Server, error) {
 		return nil, err
 	}
 	return &Server{
-		manager:    deps.Manager,
-		exporter:   deps.Exporter,
-		downloader: deps.Downloader,
-		styles:     deps.Styles,
-		serverCfg:  deps.ServerCfg,
-		pathsCfg:   deps.PathsCfg,
-		tmpl:       tmpl,
+		manager:      deps.Manager,
+		exporter:     deps.Exporter,
+		downloader:   deps.Downloader,
+		styles:       deps.Styles,
+		negatives:    deps.Negatives,
+		serverCfg:    deps.ServerCfg,
+		pathsCfg:     deps.PathsCfg,
+		ipAdapterCfg: deps.IPAdapterCfg,
+		tmpl:         tmpl,
 	}, nil
 }
 
@@ -87,6 +92,7 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model/load", s.handleModelLoad)
 	mux.HandleFunc("POST /api/model/unload", s.handleModelUnload)
 	mux.HandleFunc("GET /api/presets", s.handlePresets)
+	mux.HandleFunc("GET /api/negatives", s.handleNegatives)
 	mux.HandleFunc("GET /api/gallery", s.handleGallery)
 	mux.HandleFunc("POST /api/gallery/delete", s.handleGalleryDelete)
 	mux.HandleFunc("DELETE /api/gallery", s.handleGalleryDelete)
@@ -272,30 +278,18 @@ func (s *Server) handlePresets(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, presets)
 }
 
-func (s *Server) handleGallery(w http.ResponseWriter, _ *http.Request) {
-	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
-	_ = os.MkdirAll(imagesDir, 0755)
-
-	entries, err := os.ReadDir(imagesDir)
+func (s *Server) handleNegatives(w http.ResponseWriter, _ *http.Request) {
+	presets, err := s.negatives.Presets()
 	if err != nil {
-		writeJSON(w, http.StatusOK, []GeneratedImage{})
+		log.Printf("[STUDIO ERROR] Loading negative presets failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load negative presets")
 		return
 	}
-	results := s.collectGalleryImages(imagesDir, entries)
-	writeJSON(w, http.StatusOK, results)
+	writeJSON(w, http.StatusOK, presets)
 }
 
-func (s *Server) collectGalleryImages(imagesDir string, entries []os.DirEntry) []GeneratedImage {
-	results := make([]GeneratedImage, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() && isImageFile(entry.Name()) {
-			results = append(results, s.fileToGeneratedImage(imagesDir, entry))
-		}
-	}
-	slices.SortFunc(results, func(a, b GeneratedImage) int {
-		return b.CreatedAt.Compare(a.CreatedAt)
-	})
-	return results
+func (s *Server) handleGallery(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.scanAllGalleryImages())
 }
 
 func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
@@ -311,39 +305,36 @@ func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) deleteImagesSafely(filenames []string) int {
-	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
-	root, err := os.OpenRoot(imagesDir)
-	if err != nil {
-		return 0
-	}
-	defer root.Close()
-
-	deleted := 0
-	for _, raw := range filenames {
-		clean := filepath.Base(filepath.Clean(raw))
-		if clean == "." || clean == "/" || clean == "" {
-			continue
-		}
-		if err := root.Remove(clean); err == nil {
-			deleted++
-		}
-	}
-	return deleted
-}
-
 func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
+	maxBody := int64(cmp.Or(s.ipAdapterCfg.MaxUploadMB, 15)*3) * 1024 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+
 	var req GenerationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid generation request payload")
 		return
 	}
 	sendEvent := startSSEStream(w)
-	batchCount := s.clampBatchCount(req.BatchCount)
-	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
-	_ = os.MkdirAll(imagesDir, 0755)
+	if hasReferenceImages(req) && s.manager.ActiveEngine() == engine.EngineOpenVINO {
+		sendEvent(map[string]any{
+			"status": "error",
+			"error":  "Reference Style & Subject images require the PyTorch (IPEX / CUDA / CPU) engine. Please switch Inference Engine to IPEX.",
+		})
+		return
+	}
+	refs, cleanup, err := stageReferenceImages(req, s.ipAdapterCfg.MaxUploadMB)
+	if err != nil {
+		sendEvent(map[string]any{"status": "error", "error": err.Error()})
+		return
+	}
+	defer cleanup()
 
-	s.executeBatchStream(r.Context(), req, imagesDir, batchCount, sendEvent)
+	dateFolder, targetDir, err := s.todayDateFolder()
+	if err != nil {
+		sendEvent(map[string]any{"status": "error", "error": "creating date output folder failed"})
+		return
+	}
+	s.executeBatchStream(r.Context(), req, refs, dateFolder, targetDir, sendEvent)
 }
 
 func (s *Server) clampBatchCount(requested int) int {
@@ -354,15 +345,19 @@ func (s *Server) clampBatchCount(requested int) int {
 func (s *Server) executeBatchStream(
 	ctx context.Context,
 	req GenerationRequest,
-	imagesDir string,
-	batchCount int,
+	refs stagedReferences,
+	dateFolder string,
+	targetDir string,
 	sendEvent func(any),
 ) {
+	batchCount := s.clampBatchCount(req.BatchCount)
 	pause := time.Duration(cmp.Or(s.serverCfg.BatchPauseMs, 300)) * time.Millisecond
 	for idx := range batchCount {
 		spec := batchRunSpec{
 			req:        req,
-			imagesDir:  imagesDir,
+			refs:       refs,
+			dateFolder: dateFolder,
+			targetDir:  targetDir,
 			index:      idx,
 			batchTotal: batchCount,
 			sendEvent:  sendEvent,
@@ -388,31 +383,41 @@ func (s *Server) executeBatchStream(
 
 func (s *Server) generateBatchItem(ctx context.Context, spec batchRunSpec) (*GeneratedImage, error) {
 	expandedPrompt := ExpandWildcards(spec.req.Prompt)
-	finalPos, finalNeg := s.composePrompts(expandedPrompt, spec.req.PresetID, spec.req.NegativePrompt)
+	hasStyleRef := spec.refs.stylePath != ""
+	finalPos, finalNeg := s.composePrompts(expandedPrompt, spec.req.PresetID, spec.req.NegativePrompt, hasStyleRef)
 	seed := s.resolveSeed(spec.req.Seed, spec.index)
-	filename := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, spec.index+1)
+	baseName := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, spec.index+1)
 
-	jobReq := s.buildJobRequest(spec.req, finalPos, finalNeg, seed, filepath.Join(spec.imagesDir, filename))
+	jobReq := s.buildJobRequest(spec, finalPos, finalNeg, seed, filepath.Join(spec.targetDir, baseName))
 	res, err := s.manager.GenerateWithProgress(ctx, jobReq, func(prog engine.JobProgress) {
 		spec.sendEvent(map[string]any{
-			"status":      prog.Status,
-			"step":        prog.Step,
-			"total_steps": prog.TotalSteps,
-			"percentage":  prog.Percentage,
-			"preview":     prog.Preview,
-			"batch_index": spec.index + 1,
-			"batch_total": spec.batchTotal,
-			"prompt":      expandedPrompt,
+			"status":        prog.Status,
+			"step":          prog.Step,
+			"total_steps":   prog.TotalSteps,
+			"percentage":    prog.Percentage,
+			"preview":       prog.Preview,
+			"stage_message": prog.StageMessage,
+			"batch_index":   spec.index + 1,
+			"batch_total":   spec.batchTotal,
+			"prompt":        expandedPrompt,
 		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rendering item %d: %w", spec.index+1, err)
 	}
-	return buildGeneratedImage(res, filename, expandedPrompt, finalNeg, jobReq), nil
+	relSlash := path.Join(spec.dateFolder, baseName)
+	return buildGeneratedImage(res, relSlash, spec.dateFolder, expandedPrompt, jobReq), nil
 }
 
-func (s *Server) composePrompts(expandedPrompt, presetID, userNegative string) (positive string, negative string) {
-	pos, neg := s.styles.BuildPrompt(expandedPrompt, presetID)
+func (s *Server) composePrompts(expandedPrompt, presetID, userNegative string, hasStyleRef bool) (positive string, negative string) {
+	effectivePreset := presetID
+	if hasStyleRef {
+		effectivePreset = "raw_custom"
+	}
+	pos, neg := s.styles.BuildPrompt(expandedPrompt, effectivePreset)
+	if hasStyleRef {
+		pos = strings.TrimSpace(expandedPrompt)
+	}
 	if strings.TrimSpace(userNegative) != "" && neg != "" {
 		neg = fmt.Sprintf("%s, %s", strings.TrimSpace(userNegative), neg)
 	} else if strings.TrimSpace(userNegative) != "" {
@@ -429,27 +434,40 @@ func (s *Server) resolveSeed(requested int64, batchIndex int) int64 {
 	return requested + int64(batchIndex)
 }
 
-func (s *Server) buildJobRequest(req GenerationRequest, pos, neg string, seed int64, outPath string) engine.JobRequest {
+func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg string, seed int64, outPath string) engine.JobRequest {
+	req := spec.req
 	return engine.JobRequest{
-		ID:             fmt.Sprintf("job_%d", time.Now().UnixNano()),
-		Prompt:         pos,
-		NegativePrompt: neg,
-		Width:          cmp.Or(req.Width, s.serverCfg.DefaultWidth, 1024),
-		Height:         cmp.Or(req.Height, s.serverCfg.DefaultHeight, 1024),
-		Steps:          cmp.Or(req.Steps, 20),
-		CFGScale:       cmp.Or(req.CFGScale, 6.0),
-		Seed:           seed,
-		OutputPath:     outPath,
+		ID:               fmt.Sprintf("job_%d", time.Now().UnixNano()),
+		Prompt:           pos,
+		NegativePrompt:   neg,
+		Width:            cmp.Or(req.Width, s.serverCfg.DefaultWidth, 1024),
+		Height:           cmp.Or(req.Height, s.serverCfg.DefaultHeight, 1024),
+		Steps:            cmp.Or(req.Steps, 20),
+		CFGScale:         cmp.Or(req.CFGScale, 6.0),
+		Seed:             seed,
+		OutputPath:       outPath,
+		StyleImagePath:   spec.refs.stylePath,
+		StyleStrength:    cmp.Or(req.StyleStrength, s.ipAdapterCfg.DefaultStyleStrength, 0.9),
+		SubjectImagePath: spec.refs.subjectPath,
+		SubjectStrength:  cmp.Or(req.SubjectStrength, s.ipAdapterCfg.DefaultSubjectStrength, 0.75),
+		StyleLayoutRatio: cmp.Or(s.ipAdapterCfg.StyleLayoutRatio, 0.45),
+		IPRepoID:         s.ipAdapterCfg.RepoID,
+		IPSubfolder:      s.ipAdapterCfg.Subfolder,
+		IPWeightName:     s.ipAdapterCfg.WeightName,
+		IPFaceWeightName: s.ipAdapterCfg.FaceWeightName,
+		IPEncoderFolder:  s.ipAdapterCfg.ImageEncoderFolder,
+		IPCacheDir:       s.pathsCfg.IPAdapterDir,
 	}
 }
 
-func buildGeneratedImage(res *engine.JobResult, filename, prompt, neg string, req engine.JobRequest) *GeneratedImage {
+func buildGeneratedImage(res *engine.JobResult, relSlash, dateFolder, prompt string, req engine.JobRequest) *GeneratedImage {
 	return &GeneratedImage{
 		ID:             res.ID,
-		Filename:       filename,
-		URL:            "/output/images/" + filename,
+		Filename:       relSlash,
+		DateFolder:     dateFolder,
+		URL:            "/output/" + relSlash,
 		Prompt:         prompt,
-		NegativePrompt: neg,
+		NegativePrompt: req.NegativePrompt,
 		Seed:           req.Seed,
 		Width:          req.Width,
 		Height:         req.Height,
@@ -478,51 +496,6 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-func (s *Server) resolveExistingImagePaths(selected []string) []string {
-	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
-	paths := make([]string, 0, len(selected))
-	for _, fn := range selected {
-		imgPath := filepath.Join(imagesDir, filepath.Base(fn))
-		if _, err := os.Stat(imgPath); err == nil {
-			paths = append(paths, imgPath)
-		}
-	}
-	return paths
-}
-
-func (s *Server) fileToGeneratedImage(dir string, entry os.DirEntry) GeneratedImage {
-	modTime := time.Now()
-	if info, err := entry.Info(); err == nil && info != nil {
-		modTime = info.ModTime()
-	}
-	width, height := s.readImageDimensions(filepath.Join(dir, entry.Name()))
-	return GeneratedImage{
-		ID:        entry.Name(),
-		Filename:  entry.Name(),
-		URL:       "/output/images/" + entry.Name(),
-		Prompt:    strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
-		Width:     width,
-		Height:    height,
-		CreatedAt: modTime,
-	}
-}
-
-func (s *Server) readImageDimensions(fullPath string) (width int, height int) {
-	defW := cmp.Or(s.serverCfg.DefaultWidth, 1024)
-	defH := cmp.Or(s.serverCfg.DefaultHeight, 1024)
-	f, err := os.Open(fullPath)
-	if err != nil {
-		return defW, defH
-	}
-	defer f.Close()
-
-	cfg, _, err := image.DecodeConfig(f)
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		return defW, defH
-	}
-	return cfg.Width, cfg.Height
 }
 
 func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {

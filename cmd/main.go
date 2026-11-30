@@ -93,10 +93,12 @@ func applyCLIOverrides(rootDir string, s *config.Settings, flags cliFlags) {
 
 func resolveAllPaths(rootDir string, s *config.Settings) {
 	s.Paths.StylesDir = config.ResolvePath(rootDir, s.Paths.StylesDir)
+	s.Paths.NegativesDir = config.ResolvePath(rootDir, s.Paths.NegativesDir)
 	s.Paths.WebDir = config.ResolvePath(rootDir, s.Paths.WebDir)
 	s.Paths.OutputDir = config.ResolvePath(rootDir, s.Paths.OutputDir)
 	s.Paths.SafetensorsDir = config.ResolvePath(rootDir, s.Paths.SafetensorsDir)
 	s.Paths.OpenVINODir = config.ResolvePath(rootDir, s.Paths.OpenVINODir)
+	s.Paths.IPAdapterDir = config.ResolvePath(rootDir, s.Paths.IPAdapterDir)
 	s.Paths.WorkerScript = config.ResolvePath(rootDir, s.Paths.WorkerScript)
 	s.Paths.OpenVINOWorker = config.ResolvePath(rootDir, s.Paths.OpenVINOWorker)
 	s.Engine.DefaultModel = config.ResolvePath(rootDir, s.Engine.DefaultModel)
@@ -111,12 +113,14 @@ func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
 	defer mgr.Close()
 
 	srv, err := studio.NewServer(studio.ServerDeps{
-		Manager:    mgr,
-		Exporter:   studio.NewExporter(settings.Paths.OutputDir, settings.Export),
-		Downloader: studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.HuggingFace),
-		Styles:     studio.NewStyleStore(settings.Paths.StylesDir),
-		ServerCfg:  settings.Server,
-		PathsCfg:   settings.Paths,
+		Manager:      mgr,
+		Exporter:     studio.NewExporter(settings.Paths.OutputDir, settings.Export),
+		Downloader:   studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.HuggingFace),
+		Styles:       studio.NewStyleStore(settings.Paths.StylesDir),
+		Negatives:    studio.NewNegativeStore(settings.Paths.NegativesDir),
+		ServerCfg:    settings.Server,
+		PathsCfg:     settings.Paths,
+		IPAdapterCfg: settings.IPAdapter,
 	})
 	if err != nil {
 		return fmt.Errorf("initializing studio server: %w", err)
@@ -144,8 +148,7 @@ func buildEngineConfig(absPython string, s config.Settings) engine.Config {
 }
 
 func ensureOutputDirs(outputDir string) {
-	_ = os.MkdirAll(filepath.Join(outputDir, "images"), 0755)
-	_ = os.MkdirAll(filepath.Join(outputDir, "bundles"), 0755)
+	_ = os.MkdirAll(outputDir, 0755)
 }
 
 func logStartupBanner(absPython string, s config.Settings) {

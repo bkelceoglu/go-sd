@@ -1,10 +1,17 @@
 package studio_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bkelceoglu/go-sd/config"
@@ -12,7 +19,19 @@ import (
 	"github.com/bkelceoglu/go-sd/studio"
 )
 
-func TestServer_PresetsAndStatusEndpoints(t *testing.T) {
+func TestServer_PresetsStatusAndDateFolderGallery(t *testing.T) {
+	ts, outDir := setupTestStudioServer(t)
+	defer ts.Close()
+
+	verifyIndexTabs(t, ts.URL+"/")
+	verifyPresetsEndpoint(t, ts.URL+"/api/presets")
+	verifyNegativesEndpoint(t, ts.URL+"/api/negatives")
+	verifyStatusEndpoint(t, ts.URL+"/api/status")
+	verifyDateFolderLifecycle(t, ts.URL, outDir)
+}
+
+func setupTestStudioServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
 	rootDir, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
@@ -21,39 +40,53 @@ func TestServer_PresetsAndStatusEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading settings.json failed: %v", err)
 	}
+	cfg.Export.DescriptionTemplatePath = filepath.Join(rootDir, cfg.Export.DescriptionTemplatePath)
+	cfg.Export.LicenseTemplatePath = filepath.Join(rootDir, cfg.Export.LicenseTemplatePath)
 
+	outDir := t.TempDir()
 	paths := config.Paths{
-		StylesDir:      filepath.Join(rootDir, "styles"),
-		WebDir:         filepath.Join(rootDir, "web"),
-		OutputDir:      t.TempDir(),
-		SafetensorsDir: t.TempDir(),
-		OpenVINODir:    t.TempDir(),
+		StylesDir:        filepath.Join(rootDir, "styles"),
+		NegativesDir:     filepath.Join(rootDir, "negatives"),
+		WebDir:           filepath.Join(rootDir, "web"),
+		OutputDir:        outDir,
+		DateFolderLayout: "02.01.2006",
+		SafetensorsDir:   t.TempDir(),
+		OpenVINODir:      t.TempDir(),
 	}
 	mgr := engine.New(engine.Config{
 		SafetensorsDir: paths.SafetensorsDir,
 		OpenVINODir:    paths.OpenVINODir,
 		Device:         cfg.Engine.DefaultDevice,
 	})
-
 	srv, err := studio.NewServer(studio.ServerDeps{
 		Manager:    mgr,
 		Exporter:   studio.NewExporter(paths.OutputDir, cfg.Export),
 		Downloader: studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, cfg.HuggingFace),
 		Styles:     studio.NewStyleStore(paths.StylesDir),
+		Negatives:  studio.NewNegativeStore(paths.NegativesDir),
 		ServerCfg:  cfg.Server,
 		PathsCfg:   paths,
 	})
 	if err != nil {
 		t.Fatalf("initializing server failed: %v", err)
 	}
-
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
-	ts := httptest.NewServer(mux)
-	defer ts.Close()
+	return httptest.NewServer(mux), outDir
+}
 
-	verifyPresetsEndpoint(t, ts.URL+"/api/presets")
-	verifyStatusEndpoint(t, ts.URL+"/api/status")
+func verifyIndexTabs(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET / failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	html := string(body)
+	if !strings.Contains(html, "centerTabSession") || !strings.Contains(html, "centerTabGallery") {
+		t.Fatal("expected centerTabSession and centerTabGallery in rendered HTML")
+	}
 }
 
 func verifyPresetsEndpoint(t *testing.T, url string) {
@@ -68,8 +101,24 @@ func verifyPresetsEndpoint(t *testing.T, url string) {
 	if err := json.NewDecoder(resp.Body).Decode(&presets); err != nil {
 		t.Fatalf("decoding presets failed: %v", err)
 	}
-	if len(presets) != 17 {
-		t.Fatalf("expected 17 externalized presets, got %d", len(presets))
+	if len(presets) < 19 {
+		t.Fatalf("expected at least 19 externalized presets, got %d", len(presets))
+	}
+}
+
+func verifyNegativesEndpoint(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET /api/negatives failed: %v", err)
+	}
+	defer resp.Body.Close()
+	var presets []studio.NegativePreset
+	if err := json.NewDecoder(resp.Body).Decode(&presets); err != nil {
+		t.Fatalf("decoding negative presets failed: %v", err)
+	}
+	if len(presets) < 6 {
+		t.Fatalf("expected at least 6 externalized negative presets, got %d", len(presets))
 	}
 }
 
@@ -88,7 +137,89 @@ func verifyStatusEndpoint(t *testing.T, url string) {
 	if status.Ready {
 		t.Fatal("expected standby status Ready=false on boot")
 	}
-	if status.AvailableModels == nil {
-		t.Fatal("expected non-nil AvailableModels slice in JSON")
+}
+
+func verifyDateFolderLifecycle(t *testing.T, baseURL, outDir string) {
+	t.Helper()
+	writeSampleJPEG(t, filepath.Join(outDir, "30.11.2026", "img_today.jpg"), 512, 768)
+	writeSampleJPEG(t, filepath.Join(outDir, "29.11.2026", "img_yesterday.jpg"), 1024, 1024)
+	writeSampleJPEG(t, filepath.Join(outDir, "bundles", "bundle_1", "cover_mockup.jpg"), 200, 200)
+
+	items := fetchGalleryItems(t, baseURL+"/api/gallery")
+	if len(items) != 2 {
+		t.Fatalf("expected 2 gallery images (ignoring bundles/), got %d: %+v", len(items), items)
+	}
+
+	verifyExportDateImage(t, baseURL+"/api/export", "30.11.2026/img_today.jpg")
+	verifyDeleteCleansEmptyDateFolder(t, baseURL+"/api/gallery/delete", outDir, "29.11.2026/img_yesterday.jpg")
+}
+
+func writeSampleJPEG(t *testing.T, path string, w, h int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 120, G: 80, B: 200, A: 255})
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fetchGalleryItems(t *testing.T, url string) []studio.GeneratedImage {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var items []studio.GeneratedImage
+	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+func verifyExportDateImage(t *testing.T, url, relFile string) {
+	t.Helper()
+	body, _ := json.Marshal(studio.ExportRequest{
+		Platform:      "etsy",
+		Title:         "Test Set",
+		SelectedFiles: []string{relFile},
+		Price:         9.99,
+	})
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected export 200 OK, got %d", resp.StatusCode)
+	}
+}
+
+func verifyDeleteCleansEmptyDateFolder(t *testing.T, url, outDir, relFile string) {
+	t.Helper()
+	body, _ := json.Marshal(studio.DeleteGalleryRequest{
+		Filenames: []string{relFile, "bundles/bundle_1/cover_mockup.jpg", "../outside.jpg"},
+	})
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	var res map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	if int(res["deleted_count"].(float64)) != 1 {
+		t.Fatalf("expected deleted_count=1 (rejecting bundles/ and ../), got %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "29.11.2026")); !os.IsNotExist(err) {
+		t.Fatal("expected empty 29.11.2026 folder to be removed after deleting last image")
 	}
 }

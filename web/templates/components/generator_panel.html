@@ -37,10 +37,84 @@
       <div id="presetSuffixPreview" class="preset-preview-text"></div>
     </div>
 
+    <!-- Image Reference Conditioning (Style Transfer & Subject/Pet Identity) -->
+    <details id="refConditioningDetails" class="accordion-group ref-accordion">
+      <summary class="accordion-summary ref-summary">
+        <span>🖼️ Reference Images (Style &amp; Subject)</span>
+        <span id="refActiveBadge" class="ref-active-pill hidden">0 Active</span>
+      </summary>
+      <div class="accordion-content ref-accordion-body">
+        <!-- 1. Reference Style Image -->
+        <div class="ref-slot-card">
+          <div class="ref-slot-header">
+            <span class="ref-slot-title">🎨 Style Reference Image</span>
+            <button type="button" id="clearStyleRefBtn" class="ref-clear-btn hidden" title="Remove style image">✕ Clear</button>
+          </div>
+          <p class="ref-slot-hint">Mimics brushwork, line art, rendering, color tone &amp; composition of the uploaded artwork.</p>
+
+          <div id="styleDropzone" class="ref-dropzone" tabindex="0">
+            <input type="file" id="styleFileInput" accept="image/*" class="hidden-file-input">
+            <div id="styleEmptyPrompt" class="ref-drop-empty">
+              <span class="ref-drop-icon">🖌️</span>
+              <span>Drop style artwork or <strong>click to browse</strong></span>
+            </div>
+            <div id="stylePreviewBox" class="ref-preview-box hidden">
+              <img id="styleRefPreviewImg" src="" alt="Style Reference">
+              <span id="styleRefFilename" class="ref-filename"></span>
+            </div>
+          </div>
+
+          <div id="styleStrengthWrap" class="ref-slider-wrap hidden">
+            <div class="slider-label">
+              <span>Style Mimicry Strength</span>
+              <span id="styleStrengthVal">0.90</span>
+            </div>
+            <input type="range" id="styleStrengthInput" min="0.20" max="1.40" value="0.90" step="0.05">
+          </div>
+        </div>
+
+        <!-- 2. Subject / Person / Pet Reference Image -->
+        <div class="ref-slot-card">
+          <div class="ref-slot-header">
+            <span class="ref-slot-title">👤 Subject / Pet Reference</span>
+            <button type="button" id="clearSubjectRefBtn" class="ref-clear-btn hidden" title="Remove subject image">✕ Clear</button>
+          </div>
+          <p class="ref-slot-hint">Preserves a person's portrait, pet, or character in the generated scene.</p>
+
+          <div id="subjectDropzone" class="ref-dropzone" tabindex="0">
+            <input type="file" id="subjectFileInput" accept="image/*" class="hidden-file-input">
+            <div id="subjectEmptyPrompt" class="ref-drop-empty">
+              <span class="ref-drop-icon">🐾</span>
+              <span>Drop portrait / pet photo or <strong>click to browse</strong></span>
+            </div>
+            <div id="subjectPreviewBox" class="ref-preview-box hidden">
+              <img id="subjectRefPreviewImg" src="" alt="Subject Reference">
+              <span id="subjectRefFilename" class="ref-filename"></span>
+            </div>
+          </div>
+
+          <div id="subjectStrengthWrap" class="ref-slider-wrap hidden">
+            <div class="slider-label">
+              <span>Subject Identity Fidelity</span>
+              <span id="subjectStrengthVal">0.75</span>
+            </div>
+            <input type="range" id="subjectStrengthInput" min="0.20" max="1.20" value="0.75" step="0.05">
+          </div>
+        </div>
+      </div>
+    </details>
+
     <!-- Negative Prompt (Collapsible) -->
     <details class="accordion-group">
       <summary class="accordion-summary">Negative Prompt & Constraints</summary>
       <div class="accordion-content">
+        <div class="negative-preset-row">
+          <select id="negativePresetSelect" aria-label="Negative preset">
+            <option value="">— Negative preset —</option>
+          </select>
+          <button type="button" id="negativePresetAppendBtn" class="btn-subtle" title="Append preset to negative prompt">Append</button>
+          <button type="button" id="negativePresetReplaceBtn" class="btn-subtle" title="Replace negative prompt with preset">Replace</button>
+        </div>
         <textarea
           id="negativePromptInput"
           name="negative_prompt"

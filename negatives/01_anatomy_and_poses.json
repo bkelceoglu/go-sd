@@ -1,0 +1,17 @@
+[
+  {
+    "id": "strict_anatomy",
+    "name": "Strict Human Anatomy & Hands",
+    "negative_prompt": "bad anatomy, disproportionate body, unnatural body proportions, oversized head, tiny head, twisted torso, asymmetric shoulders, deformed arms, extra arms, missing arms, third arm, fused limbs, extra limbs, floating limbs, disconnected limbs, bad hands, mutated hands, deformed hands, fused fingers, extra fingers, six fingers, missing fingers, crooked fingers, broken wrist, disfigured, malformed, blurry, low quality"
+  },
+  {
+    "id": "action_weapon_pose",
+    "name": "Action, Archer & Weapon Grip Guard",
+    "negative_prompt": "bad anatomy, extra arms, third arm, extra hands, fused fingers, six fingers, broken wrist, awkward grip, floating weapon, bent bowstring, disconnected bow, floating arrow, warped sword, twisted limbs, unnatural posture, disproportionate body, mutated hands, deformed fingers, blurry, motion blur, low quality"
+  },
+  {
+    "id": "photorealistic_skin",
+    "name": "Photorealistic & Natural Skin Guard",
+    "negative_prompt": "octane render, 3d render, cgi, unreal engine, anime, cartoon, illustration, painting, plastic skin, airbrushed skin, waxy face, doll face, bad teeth, deformed lips, asymmetrical eyes, cross-eyed, bad hands, mutated fingers, bad photography, overexposed, harsh flash, blurry, low quality, watermark, signature"
+  }
+]

@@ -12,6 +12,12 @@ export async function fetchPresets() {
   return res.json();
 }
 
+export async function fetchNegativePresets() {
+  const res = await fetch('/api/negatives');
+  if (!res.ok) throw new Error('Failed to fetch negative presets');
+  return res.json();
+}
+
 export async function fetchGallery() {
   const res = await fetch('/api/gallery');
   if (!res.ok) throw new Error('Failed to fetch gallery');

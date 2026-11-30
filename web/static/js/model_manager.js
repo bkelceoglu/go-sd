@@ -9,8 +9,8 @@ import {
   fetchHFDownloadStatus,
   cancelHFDownload,
   fetchHFModelInfo
-} from './api.js?v=12';
-import { state } from './state.js?v=12';
+} from './api.js?v=15';
+import { state } from './state.js?v=15';
 
 let isBusy = false;
 let activeEngine = 'ipex'; // "ipex" | "openvino"

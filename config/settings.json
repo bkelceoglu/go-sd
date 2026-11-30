@@ -10,10 +10,13 @@
   },
   "paths": {
     "styles_dir": "styles",
+    "negatives_dir": "negatives",
     "web_dir": "web",
     "output_dir": "output",
+    "date_folder_layout": "02.01.2006",
     "safetensors_dir": "models/Stable-diffusion",
     "openvino_dir": "models/OpenVINO",
+    "ip_adapter_dir": "models/IP-Adapter",
     "worker_script": "engine/worker.py",
     "openvino_worker": "engine/openvino_worker.py"
   },
@@ -25,6 +28,17 @@
     "load_timeout_sec": 120,
     "unload_timeout_ms": 1500,
     "kill_timeout_ms": 2000
+  },
+  "ip_adapter": {
+    "repo_id": "h94/IP-Adapter",
+    "subfolder": "sdxl_models",
+    "weight_name": "ip-adapter-plus_sdxl_vit-h.safetensors",
+    "face_weight_name": "ip-adapter-plus-face_sdxl_vit-h.safetensors",
+    "image_encoder_folder": "models/image_encoder",
+    "default_style_strength": 0.9,
+    "default_subject_strength": 0.75,
+    "style_layout_ratio": 0.45,
+    "max_upload_mb": 15
   },
   "huggingface": {
     "base_url": "https://huggingface.co",

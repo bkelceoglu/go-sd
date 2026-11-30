@@ -1,0 +1,17 @@
+[
+  {
+    "id": "clean_clipart_isolated",
+    "name": "Clean Clipart & Isolated Background",
+    "negative_prompt": "complex background, cluttered scene, landscape, room interior, harsh cast shadows, border, picture frame, circular frame, cropped edges, cut off subject, realistic photo, 3d render, grainy noise, text, logo, watermark, signature"
+  },
+  {
+    "id": "no_text_watermark",
+    "name": "Zero Text, Watermarks & Frames",
+    "negative_prompt": "text, letters, typography, captions, speech bubble, watermark, signature, artist name, logo, copyright mark, border, frame, split screen, collage, grid, cropped, blurry, jpeg artifacts, worst quality"
+  },
+  {
+    "id": "family_safe_sfw",
+    "name": "Family-Safe / SFW Content Filter",
+    "negative_prompt": "nsfw, nude, nudity, cleavage, sensual, revealing clothing, gore, blood, violence, disturbing, horror, bad anatomy, deformed, blurry, watermark, text"
+  }
+]

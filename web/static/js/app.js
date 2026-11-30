@@ -1,11 +1,11 @@
-import { fetchStatus, fetchPresets, fetchGallery, deleteGalleryImages } from './api.js?v=12';
-import { state, clearSelection } from './state.js?v=12';
-import { initGenerator, populatePresets } from './generator.js?v=12';
-import { initGallery, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=12';
-import { initExporter, openExportModal } from './exporter.js?v=12';
-import { initLightbox, openLightbox } from './lightbox.js?v=12';
-import { initModelManager, updateModelUI, populateModelsDropdown } from './model_manager.js?v=12';
-import { initWorkspaceLayout } from './layout.js?v=12';
+import { fetchStatus, fetchPresets, fetchNegativePresets, fetchGallery, deleteGalleryImages } from './api.js?v=15';
+import { state, clearSelection } from './state.js?v=15';
+import { initGenerator, populatePresets, populateNegativePresets } from './generator.js?v=15';
+import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=15';
+import { initExporter, openExportModal } from './exporter.js?v=15';
+import { initLightbox, openLightbox } from './lightbox.js?v=15';
+import { initModelManager, updateModelUI, populateModelsDropdown } from './model_manager.js?v=15';
+import { initWorkspaceLayout } from './layout.js?v=15';
 
 function bootStudio() {
   console.log('[GO-SD] Initializing studio components...');
@@ -19,15 +19,27 @@ if (document.readyState === 'loading') {
   bootStudio();
 }
 
+async function refreshGalleryFromDisk() {
+  const galleryItems = await fetchGallery();
+  state.gallery = galleryItems || [];
+  state.galleryLoaded = true;
+  renderGallery(state.gallery, (img) => openLightbox(img));
+}
+
 function initUIComponents() {
   initWorkspaceLayout();
+
   const handleImagesDeletion = async (filenames) => {
     try {
       const res = await deleteGalleryImages(filenames);
+      const deletedSet = new Set(filenames);
+      state.sessionImages = state.sessionImages.filter(img => !deletedSet.has(img.filename));
       clearSelection();
-      const galleryItems = await fetchGallery();
-      state.gallery = galleryItems || [];
-      renderGallery(state.gallery, (img) => openLightbox(img));
+      renderSession(state.sessionImages, (img) => openLightbox(img));
+
+      if (state.galleryLoaded || state.activeCenterTab === 'gallery') {
+        await refreshGalleryFromDisk();
+      }
       showToast(`${res.deleted_count || filenames.length} artwork(s) deleted.`, 'info', 5000);
     } catch (err) {
       console.error('Delete error:', err);
@@ -44,7 +56,15 @@ function initUIComponents() {
   initGallery(
     (img) => openLightbox(img),
     () => openExportModal(),
-    handleImagesDeletion
+    handleImagesDeletion,
+    async () => {
+      try {
+        await refreshGalleryFromDisk();
+      } catch (err) {
+        console.error('Failed to load gallery:', err);
+        showToast('Failed to load gallery images', 'error', 8000);
+      }
+    }
   );
 
   initGenerator(
@@ -57,28 +77,32 @@ function initUIComponents() {
     async (completedImg, batchMeta) => {
       const isBatchEnd = !batchMeta || batchMeta.is_batch_end || (batchMeta.batch_index === batchMeta.batch_total);
 
-      try {
-        const galleryItems = await fetchGallery();
-        state.gallery = galleryItems || [];
+      if (completedImg && completedImg.filename) {
+        state.sessionImages = [
+          completedImg,
+          ...state.sessionImages.filter(i => i.filename !== completedImg.filename)
+        ];
+      }
 
-        if (isBatchEnd) {
-          removeLiveCard();
-          renderGallery(state.gallery, (img) => openLightbox(img));
-          const totalCount = batchMeta ? batchMeta.batch_total : 1;
-          showToast(`Artwork generation complete (${totalCount} item(s) created)!`, 'success', 6000);
-        } else {
-          renderGallery(state.gallery, (img) => openLightbox(img));
-          const nextIndex = (batchMeta.batch_index || 1) + 1;
-          const total = batchMeta.batch_total || 2;
-          createLiveCard(completedImg.prompt || 'Next artwork', nextIndex, total);
-          showToast(`Artwork ${batchMeta.batch_index}/${total} finished. Rendering ${nextIndex}/${total}...`, 'info', 4000);
+      if (isBatchEnd) {
+        removeLiveCard();
+        renderSession(state.sessionImages, (img) => openLightbox(img));
+        if (state.galleryLoaded) {
+          refreshGalleryFromDisk().catch(() => {});
         }
-      } catch (err) {
-        console.error('Failed to reload gallery:', err);
+        const totalCount = batchMeta ? batchMeta.batch_total : 1;
+        showToast(`Artwork generation complete (${totalCount} item(s) saved to ${completedImg?.date_folder || 'output'})!`, 'success', 6000);
+      } else {
+        renderSession(state.sessionImages, (img) => openLightbox(img));
+        const nextIndex = (batchMeta.batch_index || 1) + 1;
+        const total = batchMeta.batch_total || 2;
+        createLiveCard(completedImg?.prompt || 'Next artwork', nextIndex, total);
+        showToast(`Artwork ${batchMeta.batch_index}/${total} finished. Rendering ${nextIndex}/${total}...`, 'info', 4000);
       }
     },
     (errMsg) => {
       removeLiveCard();
+      renderSession(state.sessionImages, (img) => openLightbox(img));
       showToast(errMsg, 'error', 15000);
     }
   );
@@ -91,7 +115,6 @@ function initUIComponents() {
 
 async function loadInitialData() {
   try {
-    // 1. Fetch Engine & GPU Status
     const status = await fetchStatus();
     state.status = status;
     updateModelUI(status);
@@ -99,15 +122,15 @@ async function loadInitialData() {
       populateModelsDropdown(status.available_models);
     }
 
-    // 2. Fetch Style Presets
     const presets = await fetchPresets();
     state.presets = presets;
     populatePresets(presets);
 
-    // 3. Fetch Existing Gallery Images
-    const galleryItems = await fetchGallery();
-    state.gallery = galleryItems || [];
-    renderGallery(state.gallery, (img) => openLightbox(img));
+    const negativePresets = await fetchNegativePresets();
+    populateNegativePresets(negativePresets);
+
+    // Boot directly into clean Session Canvas (Gallery loads only when Gallery tab is selected)
+    renderSession(state.sessionImages, (img) => openLightbox(img));
   } catch (err) {
     console.error('Failed to load initial studio data:', err);
     showToast('Failed to initialize studio connection', 'error', 15000);
