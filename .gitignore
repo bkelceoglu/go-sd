@@ -15,6 +15,8 @@ docs/
 # Python / Worker Virtual Environments & Cache
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
 .venv
 .venv/
 env/

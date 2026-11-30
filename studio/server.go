@@ -1,65 +1,86 @@
 package studio
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"log"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bkelceoglu/go-sd/config"
 	"github.com/bkelceoglu/go-sd/engine"
 )
 
-// Server coordinates HTTP routing, template rendering, and API execution.
+type batchRunSpec struct {
+	req        GenerationRequest
+	imagesDir  string
+	index      int
+	batchTotal int
+	sendEvent  func(any)
+}
+
+// Server coordinates HTTP routing, HTML template rendering, and Studio APIs.
 type Server struct {
-	manager    *engine.Manager
+	manager    EngineSupervisor
 	exporter   *Exporter
 	downloader *HFDownloader
-	webDir     string
-	outputDir  string
+	styles     *StyleStore
+	serverCfg  config.Server
+	pathsCfg   config.Paths
 	tmpl       *template.Template
 }
 
-// NewServer builds and configures a new Studio HTTP server.
-func NewServer(mgr *engine.Manager, exp *Exporter, webDir, outDir string) (*Server, error) {
-	tmplPath := filepath.Join(webDir, "templates", "layout.html")
-	compPattern := filepath.Join(webDir, "templates", "components", "*.html")
-
-	tmpl, err := template.ParseGlob(compPattern)
+// NewServer initializes a Studio HTTP server from externalized dependencies.
+func NewServer(deps ServerDeps) (*Server, error) {
+	tmpl, err := parseTemplates(deps.PathsCfg.WebDir)
 	if err != nil {
-		return nil, fmt.Errorf("parsing template components failed: %w", err)
+		return nil, err
 	}
-
-	tmpl, err = tmpl.ParseFiles(tmplPath)
-	if err != nil {
-		return nil, fmt.Errorf("parsing layout template failed: %w", err)
-	}
-
-	rootDir := filepath.Dir(webDir)
-	modelsDir := filepath.Join(rootDir, "models", "Stable-diffusion")
-	downloader := NewHFDownloader(modelsDir)
-
-	srv := &Server{
-		manager:    mgr,
-		exporter:   exp,
-		downloader: downloader,
-		webDir:     webDir,
-		outputDir:  outDir,
+	return &Server{
+		manager:    deps.Manager,
+		exporter:   deps.Exporter,
+		downloader: deps.Downloader,
+		styles:     deps.Styles,
+		serverCfg:  deps.ServerCfg,
+		pathsCfg:   deps.PathsCfg,
 		tmpl:       tmpl,
-	}
-	return srv, nil
+	}, nil
 }
 
-// RegisterRoutes registers all studio endpoints with the given HTTP mux.
+func parseTemplates(webDir string) (*template.Template, error) {
+	compPattern := filepath.Join(webDir, "templates", "components", "*.html")
+	tmpl, err := template.ParseGlob(compPattern)
+	if err != nil {
+		return nil, fmt.Errorf("parsing template components: %w", err)
+	}
+	tmplPath := filepath.Join(webDir, "templates", "layout.html")
+	tmpl, err = tmpl.ParseFiles(tmplPath)
+	if err != nil {
+		return nil, fmt.Errorf("parsing layout template: %w", err)
+	}
+	return tmpl, nil
+}
+
+// RegisterRoutes attaches all studio API and asset routes to mux.
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
+	s.registerSystemRoutes(mux)
+	s.registerHubRoutes(mux)
+	s.registerAssetRoutes(mux)
+}
+
+func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/models", s.handleModelsList)
@@ -71,22 +92,24 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/gallery", s.handleGalleryDelete)
 	mux.HandleFunc("POST /api/generate", s.handleGenerate)
 	mux.HandleFunc("POST /api/export", s.handleExport)
+}
+
+func (s *Server) registerHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/hf/search", s.handleHFSearch)
 	mux.HandleFunc("POST /api/hf/download", s.handleHFDownload)
 	mux.HandleFunc("GET /api/hf/download/status", s.handleHFDownloadStatus)
 	mux.HandleFunc("POST /api/hf/download/cancel", s.handleHFDownloadCancel)
 	mux.HandleFunc("GET /api/hf/model/info", s.handleHFModelInfo)
+}
 
-	// Static assets with no-cache headers for instant updates
-	staticDir := filepath.Join(s.webDir, "static")
+func (s *Server) registerAssetRoutes(mux *http.ServeMux) {
+	staticDir := filepath.Join(s.pathsCfg.WebDir, "static")
 	fileServer := http.StripPrefix("/static/", http.FileServer(http.Dir(staticDir)))
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		fileServer.ServeHTTP(w, r)
 	})
-
-	outputDir := s.outputDir
-	mux.Handle("GET /output/", http.StripPrefix("/output/", http.FileServer(http.Dir(outputDir))))
+	mux.Handle("GET /output/", http.StripPrefix("/output/", http.FileServer(http.Dir(s.pathsCfg.OutputDir))))
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -97,97 +120,95 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 
-	// Parse on demand for instant template hot-reloading
-	tmplPath := filepath.Join(s.webDir, "templates", "layout.html")
-	compPattern := filepath.Join(s.webDir, "templates", "components", "*.html")
-	if tmpl, err := template.ParseGlob(compPattern); err == nil {
-		if tmpl, err = tmpl.ParseFiles(tmplPath); err == nil {
-			_ = tmpl.ExecuteTemplate(w, "layout.html", nil)
-			return
-		}
+	if liveTmpl, err := parseTemplates(s.pathsCfg.WebDir); err == nil {
+		_ = liveTmpl.ExecuteTemplate(w, "layout.html", nil)
+		return
 	}
-
 	_ = s.tmpl.ExecuteTemplate(w, "layout.html", nil)
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	dev, model, ready := s.manager.GetInfo()
-	cfg := s.manager.GetConfig()
-	modelsDir := filepath.Dir(cfg.ModelPath)
-	activeEngine := s.manager.GetActiveEngine()
-	availableModels := s.manager.ScanAvailableModels(modelsDir, activeEngine)
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	dev, model, ready := s.manager.Info()
+	cfg := s.manager.ConfigSnapshot()
+	activeEngine := s.manager.ActiveEngine()
+	available := s.manager.ScanAvailableModels(s.pathsCfg.SafetensorsDir, activeEngine)
 
 	statusMsg := "Ready for inference"
 	if !ready {
 		statusMsg = "Standby / Model Unloaded"
-		if dev == "" {
-			if activeEngine == "openvino" {
-				dev = "Intel Arc GPU (OpenVINO)"
-			} else {
-				dev = cfg.Device
-			}
-		}
-		if model == "" {
-			model = filepath.Base(cfg.ModelPath)
-		}
+		dev = cmp.Or(dev, standbyDeviceLabel(activeEngine, cfg))
+		model = cmp.Or(model, defaultModelLabel(cfg.ModelPath, available))
 	}
 
-	status := SystemStatus{
+	writeJSON(w, http.StatusOK, SystemStatus{
 		Ready:           ready,
 		Device:          dev,
 		Model:           filepath.Base(model),
 		StatusMsg:       statusMsg,
 		ActiveEngine:    activeEngine,
-		AvailableModels: availableModels,
+		AvailableModels: available,
+	})
+}
+
+func standbyDeviceLabel(activeEngine string, cfg engine.Config) string {
+	if activeEngine == engine.EngineOpenVINO {
+		return fmt.Sprintf("OpenVINO (%s)", cfg.OpenVINODevice)
 	}
-	writeJSON(w, http.StatusOK, status)
+	return cfg.Device
+}
+
+func defaultModelLabel(configuredPath string, available []engine.ModelInfo) string {
+	if configuredPath != "" {
+		return filepath.Base(configuredPath)
+	}
+	if len(available) > 0 {
+		return available[0].Filename
+	}
+	return "No Model Loaded"
 }
 
 func (s *Server) handleModelsList(w http.ResponseWriter, r *http.Request) {
-	engineFilter := r.URL.Query().Get("engine")
-	if engineFilter == "" {
-		engineFilter = s.manager.GetActiveEngine()
-	}
-	cfg := s.manager.GetConfig()
-	modelsDir := filepath.Dir(cfg.ModelPath)
-	models := s.manager.ScanAvailableModels(modelsDir, engineFilter)
+	filter := cmp.Or(r.URL.Query().Get("engine"), s.manager.ActiveEngine())
+	models := s.manager.ScanAvailableModels(s.pathsCfg.SafetensorsDir, filter)
 	writeJSON(w, http.StatusOK, models)
 }
 
 func (s *Server) handleModelLoad(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[STUDIO HTTP] %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-
 	var req ModelLoadRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	flusher, hasFlusher := w.(http.Flusher)
-
-	sendEvent := func(data any) {
-		b, _ := json.Marshal(data)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-		if hasFlusher {
-			flusher.Flush()
-		}
-	}
-
-	engineType := req.Engine
-	if engineType == "" {
-		engineType = s.manager.GetActiveEngine()
-	}
-
-	targetModel := req.ModelPath
+	sendEvent := startSSEStream(w)
+	engineType := cmp.Or(req.Engine, s.manager.ActiveEngine())
+	targetModel := s.resolveLoadModelPath(req.ModelPath, engineType)
 	if targetModel == "" {
-		if engineType == "openvino" {
-			targetModel = "models/OpenVINO"
-		} else {
-			targetModel = s.manager.GetConfig().ModelPath
-		}
+		sendEvent(engine.ModelProgress{
+			Status:  "error",
+			Message: "No model found on disk; please download or place a model first",
+			Error:   "no model available",
+		})
+		return
 	}
 
-	log.Printf("[STUDIO MODEL] Loading model: %s on engine: %s", targetModel, engineType)
+	s.streamModelLoad(r.Context(), targetModel, engineType, sendEvent)
+}
+
+func (s *Server) resolveLoadModelPath(requestedPath, engineType string) string {
+	if requestedPath != "" {
+		return requestedPath
+	}
+	if cfgPath := s.manager.ConfigSnapshot().ModelPath; cfgPath != "" && engineType != engine.EngineOpenVINO {
+		if _, err := os.Stat(cfgPath); err == nil {
+			return cfgPath
+		}
+	}
+	candidates := s.manager.ScanAvailableModels(s.pathsCfg.SafetensorsDir, engineType)
+	if len(candidates) > 0 {
+		return candidates[0].Path
+	}
+	return ""
+}
+
+func (s *Server) streamModelLoad(ctx context.Context, targetModel, engineType string, sendEvent func(any)) {
 	sendEvent(engine.ModelProgress{
 		Status:     "loading",
 		Percentage: 10,
@@ -195,12 +216,9 @@ func (s *Server) handleModelLoad(w http.ResponseWriter, r *http.Request) {
 		Model:      filepath.Base(targetModel),
 		Engine:     engineType,
 	})
-
-	err := s.manager.LoadModelWithEngine(r.Context(), targetModel, engineType, func(prog engine.ModelProgress) {
-		log.Printf("[STUDIO MODEL LOAD] %d%% - %s", prog.Percentage, prog.Message)
+	err := s.manager.LoadModelWithEngine(ctx, targetModel, engineType, func(prog engine.ModelProgress) {
 		sendEvent(prog)
 	})
-
 	if err != nil {
 		log.Printf("[STUDIO ERROR] Model load failed: %v", err)
 		sendEvent(engine.ModelProgress{
@@ -208,69 +226,54 @@ func (s *Server) handleModelLoad(w http.ResponseWriter, r *http.Request) {
 			Message: "Model load failed: " + err.Error(),
 			Error:   err.Error(),
 		})
-		return
 	}
-
-	dev, model, _ := s.manager.GetInfo()
-	log.Printf("[STUDIO SUCCESS] Model loaded successfully: %s on %s", model, dev)
 }
 
 func (s *Server) handleModelUnload(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[STUDIO HTTP] %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-
 	isStream := strings.Contains(r.Header.Get("Accept"), "text/event-stream") || r.URL.Query().Get("stream") == "true"
 	if isStream {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		flusher, hasFlusher := w.(http.Flusher)
-
-		sendEvent := func(data any) {
-			b, _ := json.Marshal(data)
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-			if hasFlusher {
-				flusher.Flush()
-			}
-		}
-
-		err := s.manager.UnloadModelWithProgress(r.Context(), func(prog engine.ModelProgress) {
-			sendEvent(prog)
-		})
-
-		if err != nil {
-			log.Printf("[STUDIO ERROR] Model unload failed: %v", err)
-			sendEvent(engine.ModelProgress{
-				Status:  "error",
-				Message: "Model unload failed: " + err.Error(),
-				Error:   err.Error(),
-			})
-			return
-		}
-		log.Printf("[STUDIO SUCCESS] Model unloaded and GPU/system memory released.")
+		s.streamModelUnload(r.Context(), w)
 		return
 	}
-
-	err := s.manager.UnloadModel()
-	if err != nil {
+	if err := s.manager.UnloadModel(); err != nil {
 		log.Printf("[STUDIO ERROR] Model unload failed: %v", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	log.Printf("[STUDIO SUCCESS] Model unloaded and GPU/system memory released.")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 		"status":  "unloaded",
-		"message": "Model unloaded and VRAM released.",
+		"message": "Model unloaded and accelerator memory released",
 	})
 }
 
-func (s *Server) handlePresets(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, GetDefaultStylePresets())
+func (s *Server) streamModelUnload(ctx context.Context, w http.ResponseWriter) {
+	sendEvent := startSSEStream(w)
+	err := s.manager.UnloadModelWithProgress(ctx, func(prog engine.ModelProgress) {
+		sendEvent(prog)
+	})
+	if err != nil {
+		log.Printf("[STUDIO ERROR] Model unload failed: %v", err)
+		sendEvent(engine.ModelProgress{
+			Status:  "error",
+			Message: "Model unload failed: " + err.Error(),
+			Error:   err.Error(),
+		})
+	}
 }
 
-func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
-	imagesDir := filepath.Join(s.outputDir, "images")
+func (s *Server) handlePresets(w http.ResponseWriter, _ *http.Request) {
+	presets, err := s.styles.Presets()
+	if err != nil {
+		log.Printf("[STUDIO ERROR] Loading style presets failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load style presets")
+		return
+	}
+	writeJSON(w, http.StatusOK, presets)
+}
+
+func (s *Server) handleGallery(w http.ResponseWriter, _ *http.Request) {
+	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
 	_ = os.MkdirAll(imagesDir, 0755)
 
 	entries, err := os.ReadDir(imagesDir)
@@ -278,272 +281,263 @@ func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []GeneratedImage{})
 		return
 	}
-
-	var results []GeneratedImage
-	for _, entry := range entries {
-		if entry.IsDir() || !isImageFile(entry.Name()) {
-			continue
-		}
-		item := s.fileToGeneratedImage(imagesDir, entry)
-		results = append(results, item)
-	}
-
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].CreatedAt.After(results[j].CreatedAt)
-	})
-
+	results := s.collectGalleryImages(imagesDir, entries)
 	writeJSON(w, http.StatusOK, results)
 }
 
-type DeleteGalleryRequest struct {
-	Filenames []string `json:"filenames"`
+func (s *Server) collectGalleryImages(imagesDir string, entries []os.DirEntry) []GeneratedImage {
+	results := make([]GeneratedImage, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && isImageFile(entry.Name()) {
+			results = append(results, s.fileToGeneratedImage(imagesDir, entry))
+		}
+	}
+	slices.SortFunc(results, func(a, b GeneratedImage) int {
+		return b.CreatedAt.Compare(a.CreatedAt)
+	})
+	return results
 }
 
 func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[STUDIO HTTP] %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-
 	var req DeleteGalleryRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request payload")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Filenames) == 0 {
+		writeError(w, http.StatusBadRequest, "filenames list is required")
 		return
 	}
-
-	if len(req.Filenames) == 0 {
-		writeError(w, http.StatusBadRequest, "No filenames specified for deletion")
-		return
-	}
-
-	imagesDir := filepath.Join(s.outputDir, "images")
-	deleted := 0
-
-	for _, rawFn := range req.Filenames {
-		cleanFn := filepath.Base(filepath.Clean(rawFn))
-		if cleanFn == "." || cleanFn == "/" || cleanFn == "" {
-			continue
-		}
-		targetPath := filepath.Join(imagesDir, cleanFn)
-		if err := os.Remove(targetPath); err == nil {
-			deleted++
-			log.Printf("[STUDIO DELETE] Removed artwork: %s", cleanFn)
-		} else {
-			log.Printf("[STUDIO WARNING] Could not remove %s: %v", cleanFn, err)
-		}
-	}
-
+	deleted := s.deleteImagesSafely(req.Filenames)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success":       true,
 		"deleted_count": deleted,
 	})
 }
 
-func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
-	log.Printf("[STUDIO HTTP] %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-
-	var req GenerationRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		log.Printf("[STUDIO ERROR] Invalid generation request JSON: %v", err)
-		writeError(w, http.StatusBadRequest, "Invalid request payload")
-		return
+func (s *Server) deleteImagesSafely(filenames []string) int {
+	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
+	root, err := os.OpenRoot(imagesDir)
+	if err != nil {
+		return 0
 	}
+	defer root.Close()
 
-	log.Printf("[STUDIO GENERATE] New Job: Prompt=%q, Steps=%d, CFG=%.1f, Preset=%s, Batch=%d",
-		req.Prompt, req.Steps, req.CFGScale, req.PresetID, req.BatchCount)
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	flusher, hasFlusher := w.(http.Flusher)
-
-	sendEvent := func(data any) {
-		b, _ := json.Marshal(data)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-		if hasFlusher {
-			flusher.Flush()
+	deleted := 0
+	for _, raw := range filenames {
+		clean := filepath.Base(filepath.Clean(raw))
+		if clean == "." || clean == "/" || clean == "" {
+			continue
+		}
+		if err := root.Remove(clean); err == nil {
+			deleted++
 		}
 	}
+	return deleted
+}
 
-	batchCount := req.BatchCount
-	if batchCount < 1 {
-		batchCount = 1
+func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
+	var req GenerationRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid generation request payload")
+		return
 	}
-	if batchCount > 8 {
-		batchCount = 8
-	}
-
-	imagesDir := filepath.Join(s.outputDir, "images")
+	sendEvent := startSSEStream(w)
+	batchCount := s.clampBatchCount(req.BatchCount)
+	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
 	_ = os.MkdirAll(imagesDir, 0755)
 
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	s.executeBatchStream(r.Context(), req, imagesDir, batchCount, sendEvent)
+}
 
-	for i := 0; i < batchCount; i++ {
-		img, err := s.generateSingleItemStreaming(r.Context(), req, imagesDir, rng, i, batchCount, sendEvent)
+func (s *Server) clampBatchCount(requested int) int {
+	maxBatch := cmp.Or(s.serverCfg.MaxBatchCount, 8)
+	return min(max(requested, 1), maxBatch)
+}
+
+func (s *Server) executeBatchStream(
+	ctx context.Context,
+	req GenerationRequest,
+	imagesDir string,
+	batchCount int,
+	sendEvent func(any),
+) {
+	pause := time.Duration(cmp.Or(s.serverCfg.BatchPauseMs, 300)) * time.Millisecond
+	for idx := range batchCount {
+		spec := batchRunSpec{
+			req:        req,
+			imagesDir:  imagesDir,
+			index:      idx,
+			batchTotal: batchCount,
+			sendEvent:  sendEvent,
+		}
+		img, err := s.generateBatchItem(ctx, spec)
 		if err != nil {
 			log.Printf("[STUDIO ERROR] Generation failed: %v", err)
 			sendEvent(map[string]any{"status": "error", "error": err.Error()})
 			return
 		}
-		log.Printf("[STUDIO SUCCESS] Image %d/%d generated: %s in %.2fs", i+1, batchCount, img.Filename, img.ElapsedSeconds)
 		sendEvent(map[string]any{
 			"status":       "complete",
 			"image":        img,
-			"batch_index":  i + 1,
+			"batch_index":  idx + 1,
 			"batch_total":  batchCount,
-			"is_batch_end": (i == batchCount-1),
+			"is_batch_end": idx == batchCount-1,
 		})
-
-		if i < batchCount-1 {
-			time.Sleep(300 * time.Millisecond)
+		if idx < batchCount-1 {
+			time.Sleep(pause)
 		}
 	}
 }
 
-func (s *Server) generateSingleItemStreaming(
-	ctx context.Context,
-	req GenerationRequest,
-	imagesDir string,
-	rng *rand.Rand,
-	index int,
-	batchTotal int,
-	sendEvent func(any),
-) (*GeneratedImage, error) {
-	expandedPrompt := ExpandWildcards(req.Prompt, rng)
-	finalPos, finalNeg := BuildPrompt(expandedPrompt, req.PresetID)
-	if req.NegativePrompt != "" {
-		finalNeg = fmt.Sprintf("%s, %s", req.NegativePrompt, finalNeg)
-	}
+func (s *Server) generateBatchItem(ctx context.Context, spec batchRunSpec) (*GeneratedImage, error) {
+	expandedPrompt := ExpandWildcards(spec.req.Prompt)
+	finalPos, finalNeg := s.composePrompts(expandedPrompt, spec.req.PresetID, spec.req.NegativePrompt)
+	seed := s.resolveSeed(spec.req.Seed, spec.index)
+	filename := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, spec.index+1)
 
-	seed := req.Seed
-	if seed <= 0 {
-		seed = rng.Int63n(2147483647)
-	} else if index > 0 {
-		seed = seed + int64(index)
-	}
-
-	filename := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, index+1)
-	outPath := filepath.Join(imagesDir, filename)
-
-	jobReq := engine.JobRequest{
-		ID:             fmt.Sprintf("job_%d", time.Now().UnixNano()),
-		Prompt:         finalPos,
-		NegativePrompt: finalNeg,
-		Width:          req.Width,
-		Height:         req.Height,
-		Steps:          req.Steps,
-		CFGScale:       req.CFGScale,
-		Seed:           seed,
-		OutputPath:     outPath,
-	}
-
+	jobReq := s.buildJobRequest(spec.req, finalPos, finalNeg, seed, filepath.Join(spec.imagesDir, filename))
 	res, err := s.manager.GenerateWithProgress(ctx, jobReq, func(prog engine.JobProgress) {
-		log.Printf("[STUDIO STEP] %d/%d (%d%%) for %s (batch %d/%d)", prog.Step, prog.TotalSteps, prog.Percentage, jobReq.ID, index+1, batchTotal)
-		sendEvent(map[string]any{
+		spec.sendEvent(map[string]any{
 			"status":      prog.Status,
 			"step":        prog.Step,
 			"total_steps": prog.TotalSteps,
 			"percentage":  prog.Percentage,
 			"preview":     prog.Preview,
-			"batch_index": index + 1,
-			"batch_total": batchTotal,
+			"batch_index": spec.index + 1,
+			"batch_total": spec.batchTotal,
 			"prompt":      expandedPrompt,
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("rendering item failed: %w", err)
+		return nil, fmt.Errorf("rendering item %d: %w", spec.index+1, err)
 	}
+	return buildGeneratedImage(res, filename, expandedPrompt, finalNeg, jobReq), nil
+}
 
+func (s *Server) composePrompts(expandedPrompt, presetID, userNegative string) (positive string, negative string) {
+	pos, neg := s.styles.BuildPrompt(expandedPrompt, presetID)
+	if strings.TrimSpace(userNegative) != "" && neg != "" {
+		neg = fmt.Sprintf("%s, %s", strings.TrimSpace(userNegative), neg)
+	} else if strings.TrimSpace(userNegative) != "" {
+		neg = strings.TrimSpace(userNegative)
+	}
+	return pos, neg
+}
+
+func (s *Server) resolveSeed(requested int64, batchIndex int) int64 {
+	if requested <= 0 {
+		maxSeed := cmp.Or(s.serverCfg.MaxRandomSeed, int64(2147483647))
+		return rand.Int64N(maxSeed)
+	}
+	return requested + int64(batchIndex)
+}
+
+func (s *Server) buildJobRequest(req GenerationRequest, pos, neg string, seed int64, outPath string) engine.JobRequest {
+	return engine.JobRequest{
+		ID:             fmt.Sprintf("job_%d", time.Now().UnixNano()),
+		Prompt:         pos,
+		NegativePrompt: neg,
+		Width:          cmp.Or(req.Width, s.serverCfg.DefaultWidth, 1024),
+		Height:         cmp.Or(req.Height, s.serverCfg.DefaultHeight, 1024),
+		Steps:          cmp.Or(req.Steps, 20),
+		CFGScale:       cmp.Or(req.CFGScale, 6.0),
+		Seed:           seed,
+		OutputPath:     outPath,
+	}
+}
+
+func buildGeneratedImage(res *engine.JobResult, filename, prompt, neg string, req engine.JobRequest) *GeneratedImage {
 	return &GeneratedImage{
 		ID:             res.ID,
 		Filename:       filename,
-		URL:            fmt.Sprintf("/output/images/%s", filename),
-		Prompt:         expandedPrompt,
-		NegativePrompt: finalNeg,
-		Seed:           seed,
+		URL:            "/output/images/" + filename,
+		Prompt:         prompt,
+		NegativePrompt: neg,
+		Seed:           req.Seed,
 		Width:          req.Width,
 		Height:         req.Height,
 		Steps:          req.Steps,
 		CFGScale:       req.CFGScale,
 		ElapsedSeconds: res.ElapsedSeconds,
 		CreatedAt:      time.Now(),
-	}, nil
+	}
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	var req ExportRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid export request")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.SelectedFiles) == 0 {
+		writeError(w, http.StatusBadRequest, "valid export request with selected_files is required")
 		return
 	}
-
+	req.SelectedFiles = s.resolveExistingImagePaths(req.SelectedFiles)
 	if len(req.SelectedFiles) == 0 {
-		writeError(w, http.StatusBadRequest, "No files selected for export")
+		writeError(w, http.StatusBadRequest, "none of the selected files exist on disk")
 		return
 	}
-
-	var absolutePaths []string
-	for _, fn := range req.SelectedFiles {
-		clean := filepath.Base(fn)
-		imgPath := filepath.Join(s.outputDir, "images", clean)
-		if _, err := os.Stat(imgPath); err == nil {
-			absolutePaths = append(absolutePaths, imgPath)
-		}
-	}
-
-	req.SelectedFiles = absolutePaths
 	result, err := s.exporter.Export(req)
 	if err != nil {
+		log.Printf("[STUDIO ERROR] Export failed: %v", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (s *Server) resolveExistingImagePaths(selected []string) []string {
+	imagesDir := filepath.Join(s.pathsCfg.OutputDir, "images")
+	paths := make([]string, 0, len(selected))
+	for _, fn := range selected {
+		imgPath := filepath.Join(imagesDir, filepath.Base(fn))
+		if _, err := os.Stat(imgPath); err == nil {
+			paths = append(paths, imgPath)
+		}
+	}
+	return paths
+}
+
 func (s *Server) fileToGeneratedImage(dir string, entry os.DirEntry) GeneratedImage {
-	info, _ := entry.Info()
 	modTime := time.Now()
-	if info != nil {
+	if info, err := entry.Info(); err == nil && info != nil {
 		modTime = info.ModTime()
 	}
-
+	width, height := s.readImageDimensions(filepath.Join(dir, entry.Name()))
 	return GeneratedImage{
-		ID:             entry.Name(),
-		Filename:       entry.Name(),
-		URL:            fmt.Sprintf("/output/images/%s", entry.Name()),
-		Prompt:         strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
-		Width:          1024,
-		Height:         1024,
-		ElapsedSeconds: 20.0,
-		CreatedAt:      modTime,
+		ID:        entry.Name(),
+		Filename:  entry.Name(),
+		URL:       "/output/images/" + entry.Name(),
+		Prompt:    strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
+		Width:     width,
+		Height:    height,
+		CreatedAt: modTime,
 	}
 }
 
-func isImageFile(name string) bool {
-	ext := strings.ToLower(filepath.Ext(name))
-	return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp"
-}
+func (s *Server) readImageDimensions(fullPath string) (width int, height int) {
+	defW := cmp.Or(s.serverCfg.DefaultWidth, 1024)
+	defH := cmp.Or(s.serverCfg.DefaultHeight, 1024)
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return defW, defH
+	}
+	defer f.Close()
 
-func writeJSON(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
-}
-
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return defW, defH
+	}
+	return cfg.Width, cfg.Height
 }
 
 func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	engine := r.URL.Query().Get("engine")
-	if engine == "" {
-		engine = s.manager.GetActiveEngine()
+	params := SearchQuery{
+		Query:  r.URL.Query().Get("q"),
+		Page:   page,
+		Limit:  limit,
+		Engine: cmp.Or(r.URL.Query().Get("engine"), s.manager.ActiveEngine()),
 	}
-
-	res, err := s.downloader.Search(r.Context(), q, page, limit, engine)
+	res, err := s.downloader.Search(r.Context(), params)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		log.Printf("[STUDIO ERROR] Hub search failed: %v", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -555,33 +549,25 @@ func (s *Server) handleHFDownload(w http.ResponseWriter, r *http.Request) {
 		Filename string `json:"filename"`
 		Engine   string `json:"engine"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RepoID == "" || req.Filename == "" {
+		writeError(w, http.StatusBadRequest, "repo_id and filename are required")
 		return
 	}
-	if req.RepoID == "" || req.Filename == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "repo_id and filename are required"})
+	engineType := cmp.Or(req.Engine, s.manager.ActiveEngine())
+	if engineType != engine.EngineOpenVINO && !strings.HasSuffix(strings.ToLower(req.Filename), ".safetensors") {
+		writeError(w, http.StatusBadRequest, "only .safetensors files can be downloaded for IPEX engine")
 		return
 	}
-	if req.Engine == "" {
-		req.Engine = s.manager.GetActiveEngine()
-	}
-	if req.Engine != "openvino" && !strings.HasSuffix(strings.ToLower(req.Filename), ".safetensors") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "only .safetensors files can be downloaded for IPEX engine"})
-		return
-	}
-
-	task, err := s.downloader.StartDownload(req.RepoID, req.Filename, req.Engine)
+	task, err := s.downloader.StartDownload(req.RepoID, req.Filename, engineType)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, task)
 }
 
-func (s *Server) handleHFDownloadStatus(w http.ResponseWriter, r *http.Request) {
-	tasks := s.downloader.GetTasks()
-	writeJSON(w, http.StatusOK, tasks)
+func (s *Server) handleHFDownloadStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.downloader.Tasks())
 }
 
 func (s *Server) handleHFDownloadCancel(w http.ResponseWriter, r *http.Request) {
@@ -589,23 +575,59 @@ func (s *Server) handleHFDownloadCancel(w http.ResponseWriter, r *http.Request) 
 		TaskID string `json:"task_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		writeError(w, http.StatusBadRequest, "invalid json payload")
 		return
 	}
-	cancelled := s.downloader.CancelDownload(req.TaskID)
-	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": cancelled})
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": s.downloader.CancelDownload(req.TaskID)})
 }
 
 func (s *Server) handleHFModelInfo(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model id is required"})
+		writeError(w, http.StatusBadRequest, "model id is required")
 		return
 	}
-	info, err := s.downloader.GetModelInfo(r.Context(), id)
+	info, err := s.downloader.ModelInfo(r.Context(), id)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func isImageFile(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func startSSEStream(w http.ResponseWriter) func(any) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher, hasFlusher := w.(http.Flusher)
+
+	return func(data any) {
+		b, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		if hasFlusher {
+			flusher.Flush()
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
 }

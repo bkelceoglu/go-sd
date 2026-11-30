@@ -1,31 +1,36 @@
 package studio
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bkelceoglu/go-sd/config"
+	"github.com/bkelceoglu/go-sd/engine"
 )
 
-// HFModelFile represents a downloadable safetensors or OpenVINO package in a HF repo.
+// HFModelFile represents a downloadable checkpoint or OpenVINO package in a Hub repository.
 type HFModelFile struct {
 	Filename    string  `json:"filename"`
 	DownloadURL string  `json:"download_url"`
-	SizeGB      float64 `json:"size_gb,omitempty"`
+	SizeGB      float64 `json:"size_gb,omitzero"`
 	IsInstalled bool    `json:"is_installed"`
 }
 
-// HFModelItem represents a model candidate suitable for the studio.
+// HFModelItem represents a compatible Hub repository candidate.
 type HFModelItem struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
@@ -39,7 +44,7 @@ type HFModelItem struct {
 	IsInstalled  bool          `json:"is_installed"`
 }
 
-// HFModelDetail provides rich metadata when the user inspects a model.
+// HFModelDetail provides rich metadata for the model inspector drawer.
 type HFModelDetail struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
@@ -54,7 +59,7 @@ type HFModelDetail struct {
 	HFURL       string   `json:"hf_url"`
 }
 
-// HFSearchResponse contains paginated model results.
+// HFSearchResponse contains paginated Hub search results.
 type HFSearchResponse struct {
 	Items      []HFModelItem `json:"items"`
 	Page       int           `json:"page"`
@@ -66,13 +71,13 @@ type HFSearchResponse struct {
 	Engine     string        `json:"engine"`
 }
 
-// DownloadTask tracks an in-progress or completed file download.
+// DownloadTask tracks an active or completed Hub download.
 type DownloadTask struct {
 	ID              string    `json:"id"`
 	RepoID          string    `json:"repo_id"`
 	Filename        string    `json:"filename"`
 	Engine          string    `json:"engine"`
-	Status          string    `json:"status"` // "downloading", "completed", "error", "cancelled"
+	Status          string    `json:"status"`
 	DownloadedBytes int64     `json:"downloaded_bytes"`
 	TotalBytes      int64     `json:"total_bytes"`
 	Percentage      int       `json:"percentage"`
@@ -83,205 +88,163 @@ type DownloadTask struct {
 	cancelFunc      context.CancelFunc
 }
 
-// HFDownloader handles searching HuggingFace Hub and downloading models for both IPEX and OpenVINO.
+type hfTreeEntry struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type streamSpec struct {
+	task       *DownloadTask
+	fileURL    string
+	destPath   string
+	downloaded *int64
+	startTime  time.Time
+}
+
+// SearchQuery groups parameters for HuggingFace Hub queries.
+type SearchQuery struct {
+	Query  string
+	Page   int
+	Limit  int
+	Engine string
+}
+
+// HFDownloader searches HuggingFace Hub and streams models in pure Go.
 type HFDownloader struct {
 	mu          sync.RWMutex
 	tasks       map[string]*DownloadTask
 	modelsDir   string
 	openvinoDir string
-	httpClient  *http.Client
+	cfg         config.HuggingFace
+	streamHTTP  *http.Client
 }
 
-// NewHFDownloader creates a downloader supporting dual-engine model storage.
-func NewHFDownloader(modelsDir string) *HFDownloader {
+// NewHFDownloader initializes a dual-engine Hub downloader.
+func NewHFDownloader(modelsDir, openvinoDir string, cfg config.HuggingFace) *HFDownloader {
 	_ = os.MkdirAll(modelsDir, 0755)
-	ovDir := "models/OpenVINO"
-	_ = os.MkdirAll(ovDir, 0755)
+	_ = os.MkdirAll(openvinoDir, 0755)
+	cfg.BaseURL = strings.TrimRight(cmp.Or(cfg.BaseURL, "https://huggingface.co"), "/")
 	return &HFDownloader{
-		tasks:       make(map[string]*DownloadTask),
+		tasks:       map[string]*DownloadTask{},
 		modelsDir:   modelsDir,
-		openvinoDir: ovDir,
-		httpClient: &http.Client{
-			Timeout: 0, // No timeout on file streaming downloads
-		},
+		openvinoDir: openvinoDir,
+		cfg:         cfg,
+		streamHTTP:  &http.Client{Timeout: 0},
 	}
 }
 
-// Search searches HuggingFace API for models compatible with the requested engine.
-func (d *HFDownloader) Search(ctx context.Context, query string, page int, limit int, engine string) (*HFSearchResponse, error) {
-	if engine == "" {
-		engine = "ipex"
-	}
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
-
-	apiURL := d.buildSearchURL(query, engine)
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+// Search queries HuggingFace Hub for models matching params.
+func (d *HFDownloader) Search(ctx context.Context, params SearchQuery) (*HFSearchResponse, error) {
+	params = d.normalizeSearchQuery(params)
+	rawModels, err := d.fetchSearchPayload(ctx, d.buildSearchURL(params.Query, params.Engine))
 	if err != nil {
-		return nil, fmt.Errorf("creating request failed: %w", err)
+		return nil, err
 	}
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("hf api request failed: %w", err)
+	filtered := d.filterCompatibleModels(rawModels, params.Engine)
+	resp := paginateModels(filtered, params)
+	if params.Engine != engine.EngineOpenVINO {
+		d.populateFileSizes(ctx, resp.Items)
 	}
-	defer resp.Body.Close()
+	return resp, nil
+}
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("hf api error: status %d", resp.StatusCode)
+func (d *HFDownloader) normalizeSearchQuery(q SearchQuery) SearchQuery {
+	q.Engine = cmp.Or(q.Engine, engine.EngineIPEX)
+	if q.Page < 1 {
+		q.Page = 1
 	}
+	maxLimit := cmp.Or(d.cfg.MaxPageLimit, 50)
+	if q.Limit < 1 || q.Limit > maxLimit {
+		q.Limit = cmp.Or(d.cfg.DefaultPageLimit, 10)
+	}
+	return q
+}
 
+func (d *HFDownloader) fetchSearchPayload(ctx context.Context, apiURL string) ([]map[string]any, error) {
 	var rawModels []map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&rawModels); err != nil {
-		return nil, fmt.Errorf("decoding hf response failed: %w", err)
+	timeout := time.Duration(cmp.Or(d.cfg.APITimeoutSec, 15)) * time.Second
+	if err := fetchJSON(ctx, apiURL, timeout, &rawModels); err != nil {
+		return nil, fmt.Errorf("searching hub models: %w", err)
 	}
+	return rawModels, nil
+}
 
-	filtered := d.filterCompatibleModels(rawModels, engine)
+func paginateModels(filtered []HFModelItem, q SearchQuery) *HFSearchResponse {
 	totalFound := len(filtered)
-	totalPages := (totalFound + limit - 1) / limit
-	if totalPages == 0 {
-		totalPages = 1
+	totalPages := max((totalFound+q.Limit-1)/q.Limit, 1)
+	start := min((q.Page-1)*q.Limit, totalFound)
+	end := min(start+q.Limit, totalFound)
+	paged := slices.Clone(filtered[start:end])
+	if paged == nil {
+		paged = []HFModelItem{}
 	}
-
-	start := (page - 1) * limit
-	if start > totalFound {
-		start = totalFound
-	}
-	end := start + limit
-	if end > totalFound {
-		end = totalFound
-	}
-
-	pagedItems := filtered[start:end]
-
-	// Populate exact file sizes concurrently for displayed items (safetensors only)
-	if engine != "openvino" {
-		d.populateFileSizes(ctx, pagedItems)
-	}
-
 	return &HFSearchResponse{
-		Items:      pagedItems,
-		Page:       page,
-		Limit:      limit,
+		Items:      paged,
+		Page:       q.Page,
+		Limit:      q.Limit,
 		TotalFound: totalFound,
 		TotalPages: totalPages,
-		HasPrev:    page > 1,
-		HasNext:    page < totalPages,
-		Engine:     engine,
-	}, nil
+		HasPrev:    q.Page > 1,
+		HasNext:    q.Page < totalPages,
+		Engine:     q.Engine,
+	}
 }
 
 func (d *HFDownloader) populateFileSizes(ctx context.Context, items []HFModelItem) {
 	var wg sync.WaitGroup
 	for i := range items {
-		wg.Add(1)
-		go func(itemIdx int) {
-			defer wg.Done()
-			repoID := items[itemIdx].ID
-			treeURL := fmt.Sprintf("https://huggingface.co/api/models/%s/tree/main", repoID)
-
-			req, err := http.NewRequestWithContext(ctx, "GET", treeURL, nil)
-			if err != nil {
-				return
-			}
-			client := &http.Client{Timeout: 5 * time.Second}
-			resp, err := client.Do(req)
-			if err != nil || resp.StatusCode != http.StatusOK {
-				if resp != nil {
-					resp.Body.Close()
-				}
-				return
-			}
-			defer resp.Body.Close()
-
-			var treeEntries []struct {
-				Path string `json:"path"`
-				Size int64  `json:"size"`
-			}
-			if err := json.NewDecoder(resp.Body).Decode(&treeEntries); err != nil {
-				return
-			}
-
-			sizeMap := make(map[string]float64)
-			for _, entry := range treeEntries {
-				if entry.Size > 0 {
-					sizeGB := math.Round(float64(entry.Size)/(1024*1024*1024)*10) / 10
-					sizeMap[entry.Path] = sizeGB
-				}
-			}
-
-			for fIdx := range items[itemIdx].Files {
-				fn := items[itemIdx].Files[fIdx].Filename
-				if sz, exists := sizeMap[fn]; exists {
-					items[itemIdx].Files[fIdx].SizeGB = sz
-				}
-			}
-		}(i)
+		wg.Go(func() {
+			d.fillItemFileSizes(ctx, &items[i])
+		})
 	}
 	wg.Wait()
 }
 
-// GetModelInfo fetches rich details, license, and model card summary from HuggingFace.
-func (d *HFDownloader) GetModelInfo(ctx context.Context, repoID string) (*HFModelDetail, error) {
-	apiURL := fmt.Sprintf("https://huggingface.co/api/models/%s", repoID)
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("creating request failed: %w", err)
+func (d *HFDownloader) fillItemFileSizes(ctx context.Context, item *HFModelItem) {
+	treeURL := fmt.Sprintf("%s/api/models/%s/tree/main", d.cfg.BaseURL, item.ID)
+	timeout := time.Duration(cmp.Or(d.cfg.SizeTimeoutSec, 5)) * time.Second
+	var entries []hfTreeEntry
+	if err := fetchJSON(ctx, treeURL, timeout, &entries); err != nil {
+		return
 	}
-
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("hf api request failed: %w", err)
+	sizeMap := buildSizeMapGB(entries)
+	for idx := range item.Files {
+		if sz, ok := sizeMap[item.Files[idx].Filename]; ok {
+			item.Files[idx].SizeGB = sz
+		}
 	}
-	defer resp.Body.Close()
+}
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("hf api returned status %d", resp.StatusCode)
+func buildSizeMapGB(entries []hfTreeEntry) map[string]float64 {
+	const bytesPerGB = 1024 * 1024 * 1024
+	out := make(map[string]float64, len(entries))
+	for _, e := range entries {
+		if e.Size > 0 {
+			out[e.Path] = math.Round((float64(e.Size)/bytesPerGB)*10) / 10
+		}
 	}
+	return out
+}
 
+// ModelInfo fetches model metadata, license, and summary from HuggingFace Hub.
+func (d *HFDownloader) ModelInfo(ctx context.Context, repoID string) (*HFModelDetail, error) {
+	apiURL := fmt.Sprintf("%s/api/models/%s", d.cfg.BaseURL, repoID)
+	timeout := time.Duration(cmp.Or(d.cfg.InfoTimeoutSec, 8)) * time.Second
 	var raw map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decoding model info failed: %w", err)
+	if err := fetchJSON(ctx, apiURL, timeout, &raw); err != nil {
+		return nil, fmt.Errorf("fetching model info: %w", err)
 	}
+	return d.parseModelDetail(repoID, raw), nil
+}
 
-	author, name := d.splitRepoID(repoID)
+func (d *HFDownloader) parseModelDetail(repoID string, raw map[string]any) *HFModelDetail {
+	author, name := splitRepoID(repoID)
 	downloads, _ := raw["downloads"].(float64)
 	likes, _ := raw["likes"].(float64)
 	tag, _ := raw["pipeline_tag"].(string)
-
-	var baseModel, license, summary string
-	if cardData, ok := raw["cardData"].(map[string]any); ok {
-		if lic, ok := cardData["license"].(string); ok {
-			license = lic
-		} else if licName, ok := cardData["license_name"].(string); ok {
-			license = licName
-		}
-		if bm, ok := cardData["base_model"].(string); ok {
-			baseModel = bm
-		}
-	}
-
-	if desc, ok := raw["description"].(string); ok && desc != "" {
-		summary = desc
-	}
-
-	var tags []string
-	if rawTags, ok := raw["tags"].([]any); ok {
-		for _, t := range rawTags {
-			if ts, ok := t.(string); ok && !strings.HasPrefix(ts, "base_model:") && !strings.HasPrefix(ts, "region:") {
-				tags = append(tags, ts)
-				if len(tags) >= 8 {
-					break
-				}
-			}
-		}
-	}
+	summary, _ := raw["description"].(string)
+	baseModel, license := extractCardMetadata(raw)
 
 	return &HFModelDetail{
 		ID:          repoID,
@@ -292,102 +255,118 @@ func (d *HFDownloader) GetModelInfo(ctx context.Context, repoID string) (*HFMode
 		PipelineTag: tag,
 		Downloads:   int(downloads),
 		Likes:       int(likes),
-		Tags:        tags,
+		Tags:        extractDisplayTags(raw, cmp.Or(d.cfg.MaxTagsDisplay, 8)),
 		Summary:     summary,
-		HFURL:       fmt.Sprintf("https://huggingface.co/%s", repoID),
-	}, nil
+		HFURL:       fmt.Sprintf("%s/%s", d.cfg.BaseURL, repoID),
+	}
 }
 
-func (d *HFDownloader) buildSearchURL(query string, engine string) string {
+func extractCardMetadata(raw map[string]any) (baseModel string, license string) {
+	cardData, ok := raw["cardData"].(map[string]any)
+	if !ok {
+		return "", ""
+	}
+	lic, _ := cardData["license"].(string)
+	licName, _ := cardData["license_name"].(string)
+	bm, _ := cardData["base_model"].(string)
+	return bm, cmp.Or(lic, licName)
+}
+
+func extractDisplayTags(raw map[string]any, limit int) []string {
+	rawTags, ok := raw["tags"].([]any)
+	if !ok {
+		return nil
+	}
+	tags := make([]string, 0, limit)
+	for _, t := range rawTags {
+		ts, isStr := t.(string)
+		if isStr && !strings.HasPrefix(ts, "base_model:") && !strings.HasPrefix(ts, "region:") {
+			tags = append(tags, ts)
+			if len(tags) >= limit {
+				break
+			}
+		}
+	}
+	return tags
+}
+
+func (d *HFDownloader) buildSearchURL(query, engineType string) string {
 	q := strings.TrimSpace(query)
-	if engine == "openvino" {
+	limit := cmp.Or(d.cfg.MaxPageLimit, 50)
+	if engineType == engine.EngineOpenVINO {
 		if q == "" {
-			return "https://huggingface.co/api/models?author=OpenVINO&filter=text-to-image&sort=downloads&direction=-1&limit=50&full=true"
+			return fmt.Sprintf("%s/api/models?author=OpenVINO&filter=text-to-image&sort=downloads&direction=-1&limit=%d&full=true", d.cfg.BaseURL, limit)
 		}
-		return fmt.Sprintf("https://huggingface.co/api/models?search=%s&filter=text-to-image&limit=50&full=true", url.QueryEscape("openvino "+q))
+		return fmt.Sprintf("%s/api/models?search=%s&filter=text-to-image&limit=%d&full=true", d.cfg.BaseURL, url.QueryEscape("openvino "+q), limit)
 	}
-
-	// Default IPEX (.safetensors)
 	if q == "" {
-		return "https://huggingface.co/api/models?search=xl&filter=text-to-image,safetensors&sort=lastModified&direction=-1&limit=50&full=true"
+		return fmt.Sprintf("%s/api/models?search=xl&filter=text-to-image,safetensors&sort=lastModified&direction=-1&limit=%d&full=true", d.cfg.BaseURL, limit)
 	}
-	return fmt.Sprintf("https://huggingface.co/api/models?search=%s&filter=text-to-image&limit=50&full=true", url.QueryEscape(q))
+	return fmt.Sprintf("%s/api/models?search=%s&filter=text-to-image&limit=%d&full=true", d.cfg.BaseURL, url.QueryEscape(q), limit)
 }
 
-func (d *HFDownloader) filterCompatibleModels(rawList []map[string]any, engine string) []HFModelItem {
-	seenIDs := make(map[string]bool)
-	var items []HFModelItem
+func (d *HFDownloader) filterCompatibleModels(rawList []map[string]any, engineType string) []HFModelItem {
+	seenIDs := map[string]bool{}
+	items := []HFModelItem{}
 
-	for _, item := range rawList {
-		id, _ := item["id"].(string)
-		if id == "" || seenIDs[id] {
+	for _, raw := range rawList {
+		id, _ := raw["id"].(string)
+		if id == "" || seenIDs[id] || d.isExcludedByTags(raw) {
 			continue
 		}
-
-		if d.isExcludedByTags(item) {
-			continue
-		}
-
-		author, name := d.splitRepoID(id)
-		downloads, _ := item["downloads"].(float64)
-		likes, _ := item["likes"].(float64)
-		lastMod, _ := item["lastModified"].(string)
-		tag, _ := item["pipeline_tag"].(string)
-
-		if engine == "openvino" {
-			// For OpenVINO: models are repository packages with IR files
-			isInstalled := d.checkOpenVINOInstalled(name)
+		if candidate, ok := d.buildModelCandidate(id, raw, engineType); ok {
 			seenIDs[id] = true
-			items = append(items, HFModelItem{
-				ID:           id,
-				Name:         name,
-				Author:       author,
-				Downloads:    int(downloads),
-				Likes:        int(likes),
-				LastModified: lastMod,
-				PipelineTag:  tag,
-				Engine:       "openvino",
-				Files: []HFModelFile{
-					{
-						Filename:    name + " (OpenVINO IR Package)",
-						DownloadURL: id,
-						SizeGB:      6.5, // Standard SDXL IR package average
-						IsInstalled: isInstalled,
-					},
-				},
-				IsInstalled: isInstalled,
-			})
-		} else {
-			// For IPEX: individual .safetensors checkpoints
-			safetensorsFiles := d.extractSafetensorsFiles(id, item)
-			if len(safetensorsFiles) == 0 {
-				continue
-			}
-
-			seenIDs[id] = true
-			allInstalled := true
-			for _, f := range safetensorsFiles {
-				if !f.IsInstalled {
-					allInstalled = false
-					break
-				}
-			}
-
-			items = append(items, HFModelItem{
-				ID:           id,
-				Name:         name,
-				Author:       author,
-				Downloads:    int(downloads),
-				Likes:        int(likes),
-				LastModified: lastMod,
-				PipelineTag:  tag,
-				Engine:       "ipex",
-				Files:        safetensorsFiles,
-				IsInstalled:  allInstalled,
-			})
+			items = append(items, candidate)
 		}
 	}
 	return items
+}
+
+func (d *HFDownloader) buildModelCandidate(id string, raw map[string]any, engineType string) (HFModelItem, bool) {
+	author, name := splitRepoID(id)
+	downloads, _ := raw["downloads"].(float64)
+	likes, _ := raw["likes"].(float64)
+	lastMod, _ := raw["lastModified"].(string)
+	tag, _ := raw["pipeline_tag"].(string)
+
+	base := HFModelItem{
+		ID:           id,
+		Name:         name,
+		Author:       author,
+		Downloads:    int(downloads),
+		Likes:        int(likes),
+		LastModified: lastMod,
+		PipelineTag:  tag,
+		Engine:       engineType,
+	}
+	if engineType == engine.EngineOpenVINO {
+		return d.attachOpenVINOPackage(base), true
+	}
+	return d.attachSafetensorsFiles(base, raw)
+}
+
+func (d *HFDownloader) attachOpenVINOPackage(base HFModelItem) HFModelItem {
+	installed := d.isOpenVINOInstalled(base.Name)
+	base.IsInstalled = installed
+	base.Files = []HFModelFile{{
+		Filename:    base.Name + " (OpenVINO IR Package)",
+		DownloadURL: base.ID,
+		SizeGB:      cmp.Or(d.cfg.DefaultOpenVINOSizeGB, 6.5),
+		IsInstalled: installed,
+	}}
+	return base
+}
+
+func (d *HFDownloader) attachSafetensorsFiles(base HFModelItem, raw map[string]any) (HFModelItem, bool) {
+	files := d.extractSafetensorsFiles(base.ID, raw)
+	if len(files) == 0 {
+		return HFModelItem{}, false
+	}
+	base.Files = files
+	base.IsInstalled = !slices.ContainsFunc(files, func(f HFModelFile) bool {
+		return !f.IsInstalled
+	})
+	return base, true
 }
 
 func (d *HFDownloader) isExcludedByTags(item map[string]any) bool {
@@ -397,8 +376,7 @@ func (d *HFDownloader) isExcludedByTags(item map[string]any) bool {
 	}
 	for _, t := range tags {
 		ts, _ := t.(string)
-		tsLower := strings.ToLower(ts)
-		if tsLower == "controlnet" || tsLower == "text-to-speech" {
+		if hasCaseInsensitive(d.cfg.ExcludedTags, ts) {
 			return true
 		}
 	}
@@ -410,73 +388,62 @@ func (d *HFDownloader) extractSafetensorsFiles(repoID string, item map[string]an
 	if !ok {
 		return nil
 	}
-
-	var files []HFModelFile
+	files := []HFModelFile{}
 	for _, s := range siblings {
-		sm, ok := s.(map[string]any)
-		if !ok {
+		sm, isMap := s.(map[string]any)
+		if !isMap {
 			continue
 		}
 		filename, _ := sm["rfilename"].(string)
-		if strings.HasSuffix(strings.ToLower(filename), ".safetensors") && !strings.Contains(filename, "/") {
-			// Exclude tiny lora helper files if named specifically
-			fnLower := strings.ToLower(filename)
-			if strings.Contains(fnLower, "_lora") {
-				continue
-			}
-
-			isInstalled := d.checkFileInstalled(filename)
-			downloadURL := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", repoID, filename)
+		if isPrimarySafetensorsFile(filename) {
 			files = append(files, HFModelFile{
 				Filename:    filename,
-				DownloadURL: downloadURL,
-				IsInstalled: isInstalled,
+				DownloadURL: fmt.Sprintf("%s/%s/resolve/main/%s", d.cfg.BaseURL, repoID, filename),
+				IsInstalled: d.isFileInstalled(filename),
 			})
 		}
 	}
 	return files
 }
 
-func (d *HFDownloader) checkFileInstalled(filename string) bool {
-	localPath := filepath.Join(d.modelsDir, filename)
-	if _, err := os.Stat(localPath); err == nil {
-		return true
-	}
-	return false
+func isPrimarySafetensorsFile(filename string) bool {
+	lower := strings.ToLower(filename)
+	return strings.HasSuffix(lower, ".safetensors") &&
+		!strings.Contains(filename, "/") &&
+		!strings.Contains(lower, "_lora")
 }
 
-func (d *HFDownloader) checkOpenVINOInstalled(repoName string) bool {
-	dir := filepath.Join(d.openvinoDir, repoName)
-	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
-		return true
-	}
-	return false
+func (d *HFDownloader) isFileInstalled(filename string) bool {
+	_, err := os.Stat(filepath.Join(d.modelsDir, filename))
+	return err == nil
 }
 
-func (d *HFDownloader) splitRepoID(id string) (author, name string) {
-	parts := strings.Split(id, "/")
-	if len(parts) == 2 {
-		return parts[0], parts[1]
+func (d *HFDownloader) isOpenVINOInstalled(repoName string) bool {
+	fi, err := os.Stat(filepath.Join(d.openvinoDir, repoName))
+	return err == nil && fi.IsDir()
+}
+
+func splitRepoID(id string) (author string, name string) {
+	if a, n, ok := strings.Cut(id, "/"); ok {
+		return a, n
 	}
 	return "", id
 }
 
-// StartDownload starts an asynchronous background download of a model (IPEX file or OpenVINO snapshot).
-func (d *HFDownloader) StartDownload(repoID, filename, engine string) (*DownloadTask, error) {
+// StartDownload launches an asynchronous model download for IPEX or OpenVINO.
+func (d *HFDownloader) StartDownload(repoID, filename, engineType string) (*DownloadTask, error) {
 	taskKey := fmt.Sprintf("%s/%s", repoID, filename)
-
 	d.mu.Lock()
 	if existing, found := d.tasks[taskKey]; found && existing.Status == "downloading" {
 		d.mu.Unlock()
 		return existing, nil
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &DownloadTask{
 		ID:         taskKey,
 		RepoID:     repoID,
 		Filename:   filename,
-		Engine:     engine,
+		Engine:     engineType,
 		Status:     "downloading",
 		StartTime:  time.Now(),
 		cancelFunc: cancel,
@@ -484,124 +451,212 @@ func (d *HFDownloader) StartDownload(repoID, filename, engine string) (*Download
 	d.tasks[taskKey] = task
 	d.mu.Unlock()
 
-	if engine == "openvino" {
+	if engineType == engine.EngineOpenVINO {
 		go d.executeOpenVINODownload(ctx, task)
 	} else {
-		go d.executeDownload(ctx, task)
+		go d.executeSingleFileDownload(ctx, task)
 	}
 	return task, nil
 }
 
-func (d *HFDownloader) executeOpenVINODownload(ctx context.Context, task *DownloadTask) {
-	_, repoName := d.splitRepoID(task.RepoID)
-	destDir := filepath.Join(d.openvinoDir, repoName)
-	_ = os.MkdirAll(destDir, 0755)
+func (d *HFDownloader) shouldSkipOpenVINOFile(relPath string) bool {
+	lower := strings.ToLower(relPath)
+	return slices.ContainsFunc(d.cfg.IgnoredOpenVINOSuffixes, func(suffix string) bool {
+		return strings.HasSuffix(lower, strings.ToLower(suffix))
+	})
+}
 
-	log.Printf("[HF OPENVINO DOWNLOAD] Starting snapshot_download for %s to %s", task.RepoID, destDir)
-	task.Percentage = 15
-
-	pyScript := fmt.Sprintf(`
-from huggingface_hub import snapshot_download
-import sys
-snapshot_download(repo_id="%s", local_dir="%s", ignore_patterns=["*.pt", "*.bin.tmp", "*.onnx"])
-print("SUCCESS")
-`, task.RepoID, destDir)
-
-	cmd := exec.CommandContext(ctx, "python3", "-c", pyScript)
-	out, err := cmd.CombinedOutput()
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if err != nil {
-		task.Status = "error"
-		task.Error = fmt.Sprintf("snapshot_download failed: %v, output: %s", err, string(out))
-		log.Printf("[HF OPENVINO ERROR] %s: %s", task.RepoID, task.Error)
-		return
+func (d *HFDownloader) fetchOpenVINORepoFiles(ctx context.Context, repoID string) ([]hfTreeEntry, int64, error) {
+	treeURL := fmt.Sprintf("%s/api/models/%s/tree/main?recursive=true", d.cfg.BaseURL, repoID)
+	timeout := time.Duration(cmp.Or(d.cfg.TreeTimeoutSec, 30)) * time.Second
+	var entries []hfTreeEntry
+	if err := fetchJSON(ctx, treeURL, timeout, &entries); err != nil {
+		return nil, 0, fmt.Errorf("fetching repo tree: %w", err)
 	}
 
-	task.Status = "completed"
-	task.Percentage = 100
+	files := make([]hfTreeEntry, 0, len(entries))
+	var totalBytes int64
+	for _, entry := range entries {
+		if entry.Type != "file" || entry.Path == "" || d.shouldSkipOpenVINOFile(entry.Path) {
+			continue
+		}
+		files = append(files, entry)
+		totalBytes += max(entry.Size, 0)
+	}
+	return files, totalBytes, nil
+}
+
+func (d *HFDownloader) executeOpenVINODownload(ctx context.Context, task *DownloadTask) {
+	_, repoName := splitRepoID(task.RepoID)
+	destDir := filepath.Join(d.openvinoDir, repoName)
+	log.Printf("[HF OPENVINO DOWNLOAD] Starting native Go snapshot download for %s", task.RepoID)
+
+	files, totalBytes, err := d.fetchOpenVINORepoFiles(ctx, task.RepoID)
+	if err != nil || len(files) == 0 {
+		msg := "no OpenVINO files found in repository"
+		if err != nil {
+			msg = err.Error()
+		}
+		d.failTask(task, "", msg)
+		return
+	}
+	d.setTotalBytes(task, totalBytes)
+	if err := d.downloadSnapshotFiles(ctx, task, destDir, files); err != nil {
+		return
+	}
+	d.completeTask(task)
 	log.Printf("[HF OPENVINO DOWNLOAD COMPLETE] %s saved to %s", task.RepoID, destDir)
 }
 
-func (d *HFDownloader) executeDownload(ctx context.Context, task *DownloadTask) {
-	downloadURL := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", task.RepoID, task.Filename)
-	destPath := filepath.Join(d.modelsDir, task.Filename)
-	tmpPath := destPath + ".tmp"
+func (d *HFDownloader) downloadSnapshotFiles(ctx context.Context, task *DownloadTask, destDir string, files []hfTreeEntry) error {
+	var downloaded int64
+	startTime := time.Now()
+	cleanBase := filepath.Clean(destDir) + string(os.PathSeparator)
 
-	log.Printf("[HF DOWNLOAD] Starting download of %s from %s", task.Filename, downloadURL)
+	for _, f := range files {
+		targetPath := filepath.Join(destDir, filepath.FromSlash(f.Path))
+		if !strings.HasPrefix(filepath.Clean(targetPath), cleanBase) {
+			d.failTask(task, "", "invalid relative path in repository")
+			return fmt.Errorf("path traversal rejected: %s", f.Path)
+		}
+		spec := streamSpec{
+			task:       task,
+			fileURL:    fmt.Sprintf("%s/%s/resolve/main/%s", d.cfg.BaseURL, task.RepoID, f.Path),
+			destPath:   targetPath,
+			downloaded: &downloaded,
+			startTime:  startTime,
+		}
+		if err := d.streamToFile(ctx, spec, false); err != nil {
+			d.handleStreamError(ctx, task, err)
+			return err
+		}
+	}
+	return nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", downloadURL, nil)
-	if err != nil {
-		d.failTask(task, tmpPath, fmt.Sprintf("request init failed: %v", err))
+func (d *HFDownloader) executeSingleFileDownload(ctx context.Context, task *DownloadTask) {
+	destPath := filepath.Join(d.modelsDir, filepath.Base(task.Filename))
+	var downloaded int64
+	spec := streamSpec{
+		task:       task,
+		fileURL:    fmt.Sprintf("%s/%s/resolve/main/%s", d.cfg.BaseURL, task.RepoID, task.Filename),
+		destPath:   destPath,
+		downloaded: &downloaded,
+		startTime:  time.Now(),
+	}
+	log.Printf("[HF DOWNLOAD] Starting download of %s", task.Filename)
+	if err := d.streamToFile(ctx, spec, true); err != nil {
+		d.handleStreamError(ctx, task, err)
 		return
 	}
+	d.completeTask(task)
+	log.Printf("[HF DOWNLOAD COMPLETE] %s saved to %s", task.Filename, destPath)
+}
 
-	resp, err := d.httpClient.Do(req)
+func (d *HFDownloader) streamToFile(ctx context.Context, spec streamSpec, useContentLength bool) error {
+	if err := os.MkdirAll(filepath.Dir(spec.destPath), 0755); err != nil {
+		return fmt.Errorf("creating destination directory: %w", err)
+	}
+	resp, err := d.openDownloadStream(ctx, spec.fileURL)
 	if err != nil {
-		d.failTask(task, tmpPath, fmt.Sprintf("download connection failed: %v", err))
-		return
+		return err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		d.failTask(task, tmpPath, fmt.Sprintf("download returned status %d", resp.StatusCode))
-		return
+	if useContentLength && resp.ContentLength > 0 {
+		d.setTotalBytes(spec.task, resp.ContentLength)
 	}
+	return d.copyWithProgress(ctx, resp.Body, spec)
+}
 
-	task.TotalBytes = resp.ContentLength
+func (d *HFDownloader) openDownloadStream(ctx context.Context, fileURL string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating download request: %w", err)
+	}
+	resp, err := d.streamHTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("connecting to hub: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("hub returned status %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+
+func (d *HFDownloader) copyWithProgress(ctx context.Context, body io.Reader, spec streamSpec) error {
+	tmpPath := spec.destPath + ".tmp"
 	out, err := os.Create(tmpPath)
 	if err != nil {
-		d.failTask(task, tmpPath, fmt.Sprintf("creating temp file failed: %v", err))
-		return
+		return fmt.Errorf("creating temp file: %w", err)
 	}
-	defer out.Close()
 
-	buf := make([]byte, 1024*1024) // 1MB buffer
-	var downloaded int64
-	startTime := time.Now()
-
+	bufSize := cmp.Or(d.cfg.StreamBufferKB, 1024) * 1024
+	buf := make([]byte, bufSize)
 	for {
-		select {
-		case <-ctx.Done():
-			d.failTask(task, tmpPath, "download cancelled by user")
-			return
-		default:
+		if ctx.Err() != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpPath)
+			return ctx.Err()
 		}
-
-		n, rErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, wErr := out.Write(buf[:n]); wErr != nil {
-				d.failTask(task, tmpPath, fmt.Sprintf("write error: %v", wErr))
-				return
-			}
-			downloaded += int64(n)
-			d.updateTaskProgress(task, downloaded, startTime)
+		done, copyErr := d.readWriteChunk(body, out, buf, spec)
+		if copyErr != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpPath)
+			return copyErr
 		}
-
-		if rErr != nil {
-			if rErr == io.EOF {
-				break
-			}
-			d.failTask(task, tmpPath, fmt.Sprintf("read error: %v", rErr))
-			return
+		if done {
+			break
 		}
 	}
-
-	_ = out.Close()
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		d.failTask(task, tmpPath, fmt.Sprintf("renaming file failed: %v", err))
-		return
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
 	}
+	return os.Rename(tmpPath, spec.destPath)
+}
 
+func (d *HFDownloader) readWriteChunk(body io.Reader, out *os.File, buf []byte, spec streamSpec) (bool, error) {
+	n, rErr := body.Read(buf)
+	if n > 0 {
+		if _, wErr := out.Write(buf[:n]); wErr != nil {
+			return false, fmt.Errorf("writing chunk: %w", wErr)
+		}
+		*spec.downloaded += int64(n)
+		d.updateTaskProgress(spec.task, *spec.downloaded, spec.startTime)
+	}
+	if rErr == io.EOF {
+		return true, nil
+	}
+	if rErr != nil {
+		return false, fmt.Errorf("reading stream: %w", rErr)
+	}
+	return false, nil
+}
+
+func (d *HFDownloader) setTotalBytes(task *DownloadTask, total int64) {
+	d.mu.Lock()
+	task.TotalBytes = total
+	d.mu.Unlock()
+}
+
+func (d *HFDownloader) completeTask(task *DownloadTask) {
 	d.mu.Lock()
 	task.Status = "completed"
 	task.Percentage = 100
-	task.DownloadedBytes = task.TotalBytes
+	if task.TotalBytes > 0 {
+		task.DownloadedBytes = task.TotalBytes
+	}
 	d.mu.Unlock()
+}
 
-	log.Printf("[HF DOWNLOAD COMPLETE] %s saved to %s", task.Filename, destPath)
+func (d *HFDownloader) handleStreamError(ctx context.Context, task *DownloadTask, err error) {
+	if ctx.Err() != nil {
+		d.failTask(task, "", "download cancelled by user")
+		return
+	}
+	d.failTask(task, "", err.Error())
 }
 
 func (d *HFDownloader) updateTaskProgress(task *DownloadTask, downloaded int64, startTime time.Time) {
@@ -610,17 +665,17 @@ func (d *HFDownloader) updateTaskProgress(task *DownloadTask, downloaded int64, 
 
 	task.DownloadedBytes = downloaded
 	if task.TotalBytes > 0 {
-		task.Percentage = int(float64(downloaded) / float64(task.TotalBytes) * 100)
+		task.Percentage = int((float64(downloaded) / float64(task.TotalBytes)) * 100)
 	}
-
 	elapsed := time.Since(startTime).Seconds()
-	if elapsed > 0.5 {
-		speed := (float64(downloaded) / (1024 * 1024)) / elapsed
-		task.SpeedMBps = float64(int(speed*10)) / 10
-		if speed > 0 && task.TotalBytes > downloaded {
-			remainingMB := float64(task.TotalBytes-downloaded) / (1024 * 1024)
-			task.ETASeconds = int(remainingMB / speed)
-		}
+	if elapsed <= 0.5 {
+		return
+	}
+	speed := (float64(downloaded) / (1024 * 1024)) / elapsed
+	task.SpeedMBps = math.Round(speed*10) / 10
+	if speed > 0 && task.TotalBytes > downloaded {
+		remainingMB := float64(task.TotalBytes-downloaded) / (1024 * 1024)
+		task.ETASeconds = int(remainingMB / speed)
 	}
 }
 
@@ -629,12 +684,13 @@ func (d *HFDownloader) failTask(task *DownloadTask, tmpPath, errMsg string) {
 	task.Status = "error"
 	task.Error = errMsg
 	d.mu.Unlock()
-
-	_ = os.Remove(tmpPath)
+	if tmpPath != "" {
+		_ = os.Remove(tmpPath)
+	}
 	log.Printf("[HF DOWNLOAD ERROR] %s: %s", task.Filename, errMsg)
 }
 
-// CancelDownload cancels a currently downloading task.
+// CancelDownload aborts an in-progress download task.
 func (d *HFDownloader) CancelDownload(taskID string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -650,14 +706,30 @@ func (d *HFDownloader) CancelDownload(taskID string) bool {
 	return true
 }
 
-// GetTasks returns a list of all current and recently completed download tasks.
-func (d *HFDownloader) GetTasks() []*DownloadTask {
+// Tasks returns a snapshot slice of all active and completed download tasks.
+func (d *HFDownloader) Tasks() []*DownloadTask {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-
-	list := make([]*DownloadTask, 0, len(d.tasks))
-	for _, t := range d.tasks {
-		list = append(list, t)
+	out := slices.Collect(maps.Values(d.tasks))
+	if out == nil {
+		return []*DownloadTask{}
 	}
-	return list
+	return out
+}
+
+func fetchJSON(ctx context.Context, targetURL string, timeout time.Duration, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(dst)
 }

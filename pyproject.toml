@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "go-sd-worker"
+version = "0.1.0"
+description = "Headless Python inference workers (PyTorch XPU/CUDA/CPU & OpenVINO GenAI) for GO-SD Studio"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "pillow>=10.4.0",
+    "huggingface-hub>=0.26.0",
+]
+
+[project.optional-dependencies]
+diffusion = [
+    "diffusers>=0.32.0",
+    "transformers>=4.46.0",
+    "accelerate>=1.1.0",
+    "safetensors>=0.4.5",
+    "pyyaml>=6.0.1",
+]
+openvino = [
+    "openvino-genai>=2025.0.0",
+]
+all = [
+    "go-sd-worker[diffusion,openvino]",
+]
+
+[tool.setuptools]
+py-modules = []

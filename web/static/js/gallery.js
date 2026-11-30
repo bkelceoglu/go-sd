@@ -171,7 +171,7 @@ export function createLiveCard(prompt, batchIndex = 1, batchTotal = 1) {
       <div id="livePromptText" class="card-prompt" title="${prompt}">Rendering${batchLabel}: ${prompt}</div>
       <div class="card-meta">
         <span>SDXL Pipeline</span>
-        <span id="liveStatusText">Intel Arc GPU</span>
+        <span id="liveStatusText">${state.status?.device || 'Active Engine'}</span>
       </div>
     </div>
   `;

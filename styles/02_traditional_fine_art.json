@@ -1,0 +1,44 @@
+[
+  {
+    "id": "ukiyo_e_woodblock",
+    "name": "Japanese Ukiyo-e Woodblock Print",
+    "positive_suffix": "traditional Japanese ukiyo-e woodblock print, vintage Hokusai style, muted mineral pigment wash, elegant sumi-e outlines, fine aged washi paper texture, iconic oriental art composition",
+    "negative_prompt": "modern photo, 3d cgi, glossy plastic, neon, modern typography, blurry, deformed, lowres"
+  },
+  {
+    "id": "linocut_blockprint",
+    "name": "Linocut & Blockprint Art (Rustic Relief)",
+    "positive_suffix": "artistic linocut relief print, bold relief carving cuts, rustic ink printmaking, handcrafted woodblock texture, stark monochrome or limited duo-tone palette, art gallery print",
+    "negative_prompt": "smooth digital gradient, 3d render, photorealistic, blurry, noise, messy smudges, watermark"
+  },
+  {
+    "id": "alcohol_ink_gold",
+    "name": "Alcohol Ink & Liquid Gold (Fluid Art)",
+    "positive_suffix": "luxurious alcohol ink painting, dynamic fluid swirls, marbled translucent pigments, shimmering metallic gold leaf veins, ethereal liquid gradients, high-end fine art print",
+    "negative_prompt": "muddy colors, pixelated, harsh digital lines, figurative, draft, lowres, text, watermark"
+  },
+  {
+    "id": "oil_impasto",
+    "name": "Impasto Oil Painting (Heavy Palette Knife)",
+    "positive_suffix": "masterpiece impasto oil painting, thick textural palette knife strokes, visible heavy canvas weave, rich vibrant oil colors, expressive dimensional brushwork, dramatic fine art lighting",
+    "negative_prompt": "flat digital art, vector, smooth airbrush, 3d render, cartoon, blurry, low quality"
+  },
+  {
+    "id": "botanical_engraving",
+    "name": "Vintage Botanical & Scientific Engraving",
+    "positive_suffix": "19th century vintage botanical engraving, finely detailed copperplate etched lines, delicate hand-tinted watercolor wash, antique parchment background, archival naturalist book plate",
+    "negative_prompt": "modern, neon colors, 3d render, photo, digital artifact, blurry, cartoon, watermark"
+  },
+  {
+    "id": "stained_glass",
+    "name": "Stained Glass Window (Gothic Cathedral)",
+    "positive_suffix": "gothic cathedral stained glass artwork, rich luminous colored glass panels, bold black lead caming outlines, radiant sunlight streaming through, jewel tones, decorative sacred art mosaic",
+    "negative_prompt": "flat photo, plastic, smooth gradient, blurry, low contrast, washed out, text, watermark"
+  },
+  {
+    "id": "tarot_art_nouveau",
+    "name": "Mystical Tarot Card (Art Nouveau & Gold)",
+    "positive_suffix": "mystical vintage tarot card illustration, Alphonse Mucha Art Nouveau style, intricate ornamental gold filigree borders, celestial symbolism, elegant organic botanical curves, lithograph print",
+    "negative_prompt": "modern photo, simplistic, 3d render, harsh modern lighting, deformed hands, blurry"
+  }
+]

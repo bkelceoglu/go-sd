@@ -4,26 +4,35 @@ import (
 	"context"
 	"time"
 
+	"github.com/bkelceoglu/go-sd/config"
 	"github.com/bkelceoglu/go-sd/engine"
 )
 
-// EngineManager defines the interface for diffusion and model management.
-type EngineManager interface {
-	Start(ctx context.Context) error
-	LoadModel(ctx context.Context, modelPath string, onProgress func(engine.ModelProgress)) error
-	LoadModelWithEngine(ctx context.Context, modelPath string, engineType string, onProgress func(engine.ModelProgress)) error
+// EngineSupervisor defines the consumer interface required by the Studio HTTP layer.
+type EngineSupervisor interface {
+	LoadModelWithEngine(ctx context.Context, modelPath, engineType string, onProgress func(engine.ModelProgress)) error
 	UnloadModel() error
 	UnloadModelWithProgress(ctx context.Context, onProgress func(engine.ModelProgress)) error
-	Generate(ctx context.Context, req engine.JobRequest) (*engine.JobResult, error)
 	GenerateWithProgress(ctx context.Context, req engine.JobRequest, onProgress func(engine.JobProgress)) (*engine.JobResult, error)
-	GetInfo() (device string, model string, isReady bool)
-	GetActiveEngine() string
-	GetConfig() engine.Config
-	ScanAvailableModels(modelsDir string, engineFilter string) []engine.ModelInfo
-	Close() error
+	Info() (device string, model string, isReady bool)
+	ActiveEngine() string
+	ConfigSnapshot() engine.Config
+	ScanAvailableModels(extraSafetensorsDir string, engineFilter string) []engine.ModelInfo
 }
 
-// GenerationRequest encapsulates generation parameters from the UI.
+var _ EngineSupervisor = (*engine.Manager)(nil)
+
+// ServerDeps bundles dependencies and resolved settings for NewServer.
+type ServerDeps struct {
+	Manager    EngineSupervisor
+	Exporter   *Exporter
+	Downloader *HFDownloader
+	Styles     *StyleStore
+	ServerCfg  config.Server
+	PathsCfg   config.Paths
+}
+
+// GenerationRequest encapsulates image generation parameters submitted from the UI.
 type GenerationRequest struct {
 	Prompt         string  `json:"prompt"`
 	NegativePrompt string  `json:"negative_prompt"`
@@ -36,32 +45,32 @@ type GenerationRequest struct {
 	BatchCount     int     `json:"batch_count"`
 }
 
-// GeneratedImage represents metadata of an image rendered by the engine.
+// GeneratedImage represents metadata of an artwork rendered or stored on disk.
 type GeneratedImage struct {
 	ID             string    `json:"id"`
 	Filename       string    `json:"filename"`
 	URL            string    `json:"url"`
 	Prompt         string    `json:"prompt"`
-	NegativePrompt string    `json:"negative_prompt"`
-	Seed           int64     `json:"seed"`
+	NegativePrompt string    `json:"negative_prompt,omitempty"`
+	Seed           int64     `json:"seed,omitzero"`
 	Width          int       `json:"width"`
 	Height         int       `json:"height"`
-	Steps          int       `json:"steps"`
-	CFGScale       float64   `json:"cfg_scale"`
-	ElapsedSeconds float64   `json:"elapsed_seconds"`
+	Steps          int       `json:"steps,omitzero"`
+	CFGScale       float64   `json:"cfg_scale,omitzero"`
+	ElapsedSeconds float64   `json:"elapsed_seconds,omitzero"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-// ExportRequest defines packaging requirements for online marketplaces.
+// ExportRequest defines storefront bundle packaging parameters.
 type ExportRequest struct {
-	Platform      string   `json:"platform"` // etsy, gumroad, shopify, raw
+	Platform      string   `json:"platform"`
 	Title         string   `json:"title"`
 	SelectedFiles []string `json:"selected_files"`
 	Price         float64  `json:"price"`
 	CustomTags    string   `json:"custom_tags"`
 }
 
-// ExportResult contains generated bundle artifacts and download links.
+// ExportResult contains generated bundle artifacts and download URLs.
 type ExportResult struct {
 	Platform    string    `json:"platform"`
 	BundleName  string    `json:"bundle_name"`
@@ -76,27 +85,23 @@ type ExportResult struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// ShowcaseItem describes an asset displayed in the showcase view.
-type ShowcaseItem struct {
-	ID        string `json:"id"`
-	Filename  string `json:"filename"`
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	CreatedAt string `json:"created_at"`
-}
-
-// SystemStatus provides telemetry on the engine and GPU device.
+// SystemStatus provides live telemetry on the inference engine and accelerator.
 type SystemStatus struct {
 	Ready           bool               `json:"ready"`
 	Device          string             `json:"device"`
 	Model           string             `json:"model"`
 	StatusMsg       string             `json:"status_msg"`
 	ActiveEngine    string             `json:"active_engine"`
-	AvailableModels []engine.ModelInfo `json:"available_models,omitempty"`
+	AvailableModels []engine.ModelInfo `json:"available_models"`
 }
 
-// ModelLoadRequest specifies which model and engine to load.
+// ModelLoadRequest specifies which checkpoint and engine to activate.
 type ModelLoadRequest struct {
 	ModelPath string `json:"model_path"`
-	Engine    string `json:"engine,omitempty"` // "ipex" | "openvino"
+	Engine    string `json:"engine,omitempty"`
+}
+
+// DeleteGalleryRequest lists image filenames selected for deletion.
+type DeleteGalleryRequest struct {
+	Filenames []string `json:"filenames"`
 }

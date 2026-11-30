@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -9,97 +11,179 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/bkelceoglu/go-sd/config"
 	"github.com/bkelceoglu/go-sd/engine"
 	"github.com/bkelceoglu/go-sd/studio"
 )
 
 var version = "0.1.0-dev"
 
-func main() {
-	port := flag.Int("port", 8080, "HTTP server listening port")
-	pythonPath := flag.String("python", ".venv/bin/python", "Path to python executable with torch.xpu")
-	modelPath := flag.String("model", "models/Stable-diffusion/juggernautXL_version2.safetensors", "Path to SDXL safetensors checkpoint")
-	device := flag.String("device", "xpu", "Compute device (xpu, cuda, cpu)")
-	showVersion := flag.Bool("version", false, "Print version and exit")
-	flag.Parse()
+type cliFlags struct {
+	configPath  string
+	port        int
+	pythonPath  string
+	modelPath   string
+	device      string
+	stylesDir   string
+	showVersion bool
+}
 
-	if *showVersion {
-		fmt.Printf("go-sd v%s\n", version)
+func main() {
+	flags := parseCLIFlags()
+	if flags.showVersion {
+		fmt.Printf("go-sd v%s\n", strings.TrimPrefix(version, "v"))
 		return
 	}
 
-	// Resolve directories
 	rootDir, err := os.Getwd()
 	if err != nil {
-		log.Fatalf("Getting working directory failed: %v", err)
+		log.Fatalf("resolving working directory: %v", err)
 	}
+	settings, err := loadMergedSettings(rootDir, flags)
+	if err != nil {
+		log.Fatalf("loading configuration: %v", err)
+	}
+	if err := runStudio(rootDir, settings, flags); err != nil {
+		log.Fatalf("[GO-SD] %v", err)
+	}
+}
 
-	absPython := *pythonPath
-	if !filepath.IsAbs(absPython) {
-		absPython = filepath.Join(rootDir, absPython)
-	}
-	absModel := *modelPath
-	if !filepath.IsAbs(absModel) {
-		absModel = filepath.Join(rootDir, absModel)
-	}
+func parseCLIFlags() cliFlags {
+	var f cliFlags
+	flag.StringVar(&f.configPath, "config", filepath.Join("config", "settings.json"), "Path to studio JSON settings file")
+	flag.IntVar(&f.port, "port", 0, "HTTP server listening port (overrides config)")
+	flag.StringVar(&f.pythonPath, "python", engine.DefaultVenvRelativePath(), "Path to Python executable inside virtual environment")
+	flag.StringVar(&f.modelPath, "model", "", "Optional default checkpoint path")
+	flag.StringVar(&f.device, "device", "", "Compute device override (xpu, cuda, cpu)")
+	flag.StringVar(&f.stylesDir, "styles", "", "Custom style presets directory override")
+	flag.BoolVar(&f.showVersion, "version", false, "Print version and exit")
+	flag.Parse()
+	return f
+}
 
-	workerScript := filepath.Join(rootDir, "engine", "worker.py")
-	webDir := filepath.Join(rootDir, "web")
-	outputDir := filepath.Join(rootDir, "output")
+func loadMergedSettings(rootDir string, flags cliFlags) (config.Settings, error) {
+	cfgPath := config.ResolvePath(rootDir, flags.configPath)
+	settings, err := config.Load(cfgPath)
+	if err != nil {
+		return settings, err
+	}
+	applyCLIOverrides(rootDir, &settings, flags)
+	return settings, nil
+}
+
+func applyCLIOverrides(rootDir string, s *config.Settings, flags cliFlags) {
+	if flags.port > 0 {
+		s.Server.Port = flags.port
+	}
+	if flags.device != "" {
+		s.Engine.DefaultDevice = flags.device
+	}
+	if flags.modelPath != "" {
+		s.Engine.DefaultModel = flags.modelPath
+	}
+	if flags.stylesDir != "" {
+		s.Paths.StylesDir = flags.stylesDir
+	}
+	resolveAllPaths(rootDir, s)
+}
+
+func resolveAllPaths(rootDir string, s *config.Settings) {
+	s.Paths.StylesDir = config.ResolvePath(rootDir, s.Paths.StylesDir)
+	s.Paths.WebDir = config.ResolvePath(rootDir, s.Paths.WebDir)
+	s.Paths.OutputDir = config.ResolvePath(rootDir, s.Paths.OutputDir)
+	s.Paths.SafetensorsDir = config.ResolvePath(rootDir, s.Paths.SafetensorsDir)
+	s.Paths.OpenVINODir = config.ResolvePath(rootDir, s.Paths.OpenVINODir)
+	s.Paths.WorkerScript = config.ResolvePath(rootDir, s.Paths.WorkerScript)
+	s.Paths.OpenVINOWorker = config.ResolvePath(rootDir, s.Paths.OpenVINOWorker)
+	s.Engine.DefaultModel = config.ResolvePath(rootDir, s.Engine.DefaultModel)
+	s.Export.DescriptionTemplatePath = config.ResolvePath(rootDir, s.Export.DescriptionTemplatePath)
+	s.Export.LicenseTemplatePath = config.ResolvePath(rootDir, s.Export.LicenseTemplatePath)
+}
+
+func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
+	ensureOutputDirs(settings.Paths.OutputDir)
+	absPython := config.ResolvePath(rootDir, flags.pythonPath)
+	mgr := engine.New(buildEngineConfig(absPython, settings))
+	defer mgr.Close()
+
+	srv, err := studio.NewServer(studio.ServerDeps{
+		Manager:    mgr,
+		Exporter:   studio.NewExporter(settings.Paths.OutputDir, settings.Export),
+		Downloader: studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.HuggingFace),
+		Styles:     studio.NewStyleStore(settings.Paths.StylesDir),
+		ServerCfg:  settings.Server,
+		PathsCfg:   settings.Paths,
+	})
+	if err != nil {
+		return fmt.Errorf("initializing studio server: %w", err)
+	}
+	logStartupBanner(absPython, settings)
+	return serveUntilSignal(srv, settings.Server)
+}
+
+func buildEngineConfig(absPython string, s config.Settings) engine.Config {
+	return engine.Config{
+		PythonPath:         absPython,
+		OpenVINOPythonPath: absPython,
+		WorkerScript:       s.Paths.WorkerScript,
+		OpenVINOWorker:     s.Paths.OpenVINOWorker,
+		SafetensorsDir:     s.Paths.SafetensorsDir,
+		OpenVINODir:        s.Paths.OpenVINODir,
+		ModelPath:          s.Engine.DefaultModel,
+		Device:             s.Engine.DefaultDevice,
+		OpenVINODevice:     s.Engine.DefaultOpenVINODevice,
+		ActiveEngine:       s.Engine.DefaultEngine,
+		LoadTimeout:        time.Duration(cmp.Or(s.Engine.LoadTimeoutSec, 120)) * time.Second,
+		UnloadTimeout:      time.Duration(cmp.Or(s.Engine.UnloadTimeoutMs, 1500)) * time.Millisecond,
+		KillTimeout:        time.Duration(cmp.Or(s.Engine.KillTimeoutMs, 2000)) * time.Millisecond,
+	}
+}
+
+func ensureOutputDirs(outputDir string) {
 	_ = os.MkdirAll(filepath.Join(outputDir, "images"), 0755)
 	_ = os.MkdirAll(filepath.Join(outputDir, "bundles"), 0755)
+}
 
-	log.Printf("[GO-SD] Initializing Embedded Engine...")
-	log.Printf("[GO-SD] Model: %s", absModel)
-	log.Printf("[GO-SD] Device: %s", *device)
+func logStartupBanner(absPython string, s config.Settings) {
+	log.Printf("[GO-SD] Python Runtime: %s", absPython)
+	log.Printf("[GO-SD] Styles Directory: %s", s.Paths.StylesDir)
+	log.Printf("[GO-SD] Default Device: %s (Engine: %s)", s.Engine.DefaultDevice, s.Engine.DefaultEngine)
+	log.Printf("[GO-SD READY] Studio active in Standby mode (0 MB VRAM until model load).")
+}
 
-	engConfig := engine.Config{
-		PythonPath:   absPython,
-		WorkerScript: workerScript,
-		ModelPath:    absModel,
-		Device:       *device,
-	}
-
-	mgr := engine.NewManager(engConfig)
-
-	// Engine starts in on-demand standby mode (instant server boot with 0 MB VRAM)
-	log.Printf("[GO-SD READY] Studio active in Standby mode. Model loading is on-demand via web UI.")
-
-	exporter := studio.NewExporter(outputDir)
-	server, err := studio.NewServer(mgr, exporter, webDir, outputDir)
-	if err != nil {
-		log.Fatalf("[GO-SD] Initializing studio server failed: %v", err)
-	}
-
+func serveUntilSignal(srv *studio.Server, cfg config.Server) error {
 	mux := http.NewServeMux()
-	server.RegisterRoutes(mux)
-
+	srv.RegisterRoutes(mux)
 	httpServer := &http.Server{
-		Addr:    fmt.Sprintf(":%d", *port),
+		Addr:    fmt.Sprintf(":%d", cfg.Port),
 		Handler: mux,
 	}
 
-	// Handle graceful shutdown
-	stopChan := make(chan os.Signal, 1)
-	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
-
+	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("[GO-SD STUDIO] Server listening on http://localhost:%d", *port)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[GO-SD] Server error: %v", err)
+		log.Printf("[GO-SD STUDIO] Listening on http://localhost:%d", cfg.Port)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
 		}
 	}()
+	return waitForShutdown(httpServer, errCh, time.Duration(cfg.ShutdownTimeoutSec)*time.Second)
+}
 
-	<-stopChan
-	log.Println("[GO-SD] Shutting down gracefully...")
+func waitForShutdown(httpServer *http.Server, errCh <-chan error, timeout time.Duration) error {
+	stopCh := make(chan os.Signal, 1)
+	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer shutdownCancel()
-
-	_ = httpServer.Shutdown(shutdownCtx)
-	_ = mgr.Close()
-	log.Println("[GO-SD] Engine stopped. Clean exit.")
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("http server error: %w", err)
+	case <-stopCh:
+		log.Println("[GO-SD] Shutting down gracefully...")
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return httpServer.Shutdown(ctx)
+	}
 }

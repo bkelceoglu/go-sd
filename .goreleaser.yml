@@ -37,6 +37,11 @@ archives:
     files:
       - README.md
       - LICENSE
+      - pyproject.toml
+      - config/*
+      - styles/*
+      - engine/*.py
+      - web/**/*
 
 checksum:
   name_template: "checksums.txt"

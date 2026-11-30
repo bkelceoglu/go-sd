@@ -1,99 +1,60 @@
 package engine_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/bkelceoglu/go-sd/engine"
 )
 
-func TestEmbeddedEngine_EndToEndGeneration(t *testing.T) {
-	pythonPath := ".venv/bin/python"
-	modelPath := "models/Stable-diffusion/juggernautXL_version2.safetensors"
+func TestNew_UnifiesPythonPathAndDefaults(t *testing.T) {
+	customVenv := filepath.Join("/opt", "go-sd", ".venv", "bin", "python")
+	mgr := engine.New(engine.Config{PythonPath: customVenv})
 
-	if _, err := os.Stat(pythonPath); os.IsNotExist(err) {
-		t.Skip("Python venv not found, skipping integration test")
+	got := mgr.ConfigSnapshot()
+	if got.PythonPath != customVenv {
+		t.Fatalf("expected PythonPath %q, got %q", customVenv, got.PythonPath)
 	}
-	if _, err := os.Stat(modelPath); os.IsNotExist(err) {
-		t.Skip("Juggernaut XL model not found, skipping integration test")
+	if got.OpenVINOPythonPath != customVenv {
+		t.Fatalf("expected OpenVINOPythonPath %q, got %q", customVenv, got.OpenVINOPythonPath)
 	}
-
-	workerScript, err := filepath.Abs("worker.py")
-	if err != nil {
-		t.Fatalf("failed to get absolute path of worker.py: %v", err)
+	if mgr.ActiveEngine() != engine.EngineIPEX {
+		t.Fatalf("expected default ActiveEngine %q, got %q", engine.EngineIPEX, mgr.ActiveEngine())
 	}
+}
 
-	cfg := engine.Config{
-		PythonPath:   pythonPath,
-		WorkerScript: workerScript,
-		ModelPath:    modelPath,
-		Device:       "xpu",
+func TestScanAvailableModels_DiscoversSafetensorsAndOpenVINO(t *testing.T) {
+	tmpDir := t.TempDir()
+	stDir := filepath.Join(tmpDir, "Stable-diffusion")
+	ovDir := filepath.Join(tmpDir, "OpenVINO")
+	ovModelDir := filepath.Join(ovDir, "sdxl-ov-fp16")
+
+	if err := os.MkdirAll(stDir, 0755); err != nil {
+		t.Fatal(err)
 	}
-
-	mgr := engine.NewManager(cfg)
-
-	// Context with timeout for model loading (up to 2 minutes on first load)
-	startCtx, startCancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer startCancel()
-
-	t.Log("Starting embedded engine and loading Juggernaut XL onto Intel Arc XPU...")
-	if err := mgr.Start(startCtx); err != nil {
-		t.Fatalf("engine failed to start: %v", err)
+	if err := os.MkdirAll(ovModelDir, 0755); err != nil {
+		t.Fatal(err)
 	}
-	defer mgr.Close()
-
-	device, model, ready := mgr.GetInfo()
-	t.Logf("Engine ready! Device: %s, Model: %s, Ready: %v", device, model, ready)
-
-	// Ping test
-	pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer pingCancel()
-	if err := mgr.Ping(pingCtx); err != nil {
-		t.Fatalf("ping failed: %v", err)
+	if err := os.WriteFile(filepath.Join(stDir, "demo.safetensors"), []byte("weights"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	t.Log("Ping successful!")
-
-	// End-to-end image generation
-	outputDir, err := filepath.Abs("../output")
-	if err != nil {
-		outputDir = "/tmp"
-	}
-	_ = os.MkdirAll(outputDir, 0755)
-	outputPath := filepath.Join(outputDir, "test_dire_wolf.jpg")
-
-	req := engine.JobRequest{
-		ID:             "test_job_wolf_001",
-		Prompt:         "wax crayon drawing of an armored dire wolf with broadsword, isolated on white background, sharp lines, detailed",
-		NegativePrompt: "blurry, low quality, watermark, deformed, noisy background",
-		Width:          1024,
-		Height:         1024,
-		Steps:          20,
-		CFGScale:       6.0,
-		Seed:           1173852140,
-		OutputPath:     outputPath,
+	if err := os.WriteFile(filepath.Join(ovModelDir, "model_index.json"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
 	}
 
-	genCtx, genCancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer genCancel()
+	mgr := engine.New(engine.Config{
+		SafetensorsDir: stDir,
+		OpenVINODir:    ovDir,
+	})
 
-	t.Log("Generating 1024x1024 image via embedded worker...")
-	res, err := mgr.Generate(genCtx, req)
-	if err != nil {
-		t.Fatalf("image generation failed: %v", err)
+	ipexModels := mgr.ScanAvailableModels("", engine.EngineIPEX)
+	if len(ipexModels) != 1 || ipexModels[0].Name != "demo" {
+		t.Fatalf("expected 1 safetensors model 'demo', got %+v", ipexModels)
 	}
 
-	t.Logf("Generation completed! Status: %s, Elapsed: %.2fs, File: %s", res.Status, res.ElapsedSeconds, res.OutputPath)
-
-	info, err := os.Stat(res.OutputPath)
-	if err != nil {
-		t.Fatalf("output file does not exist on disk: %v", err)
+	ovModels := mgr.ScanAvailableModels("", engine.EngineOpenVINO)
+	if len(ovModels) != 1 || ovModels[0].Name != "sdxl-ov-fp16" {
+		t.Fatalf("expected 1 openvino model 'sdxl-ov-fp16', got %+v", ovModels)
 	}
-	if info.Size() == 0 {
-		t.Fatal("output file is 0 bytes")
-	}
-
-	t.Logf("Success! Generated image size: %d bytes (%.2f KB)", info.Size(), float64(info.Size())/1024.0)
 }

@@ -1,0 +1,6 @@
+{
+  "id": "raw_custom",
+  "name": "Custom / No Preset (Raw User Prompt)",
+  "positive_suffix": "",
+  "negative_prompt": "blurry, low quality, deformed, watermark, signature"
+}

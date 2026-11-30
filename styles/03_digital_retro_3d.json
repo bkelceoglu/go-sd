@@ -1,0 +1,32 @@
+[
+  {
+    "id": "synthwave_neon",
+    "name": "Cyberpunk & Synthwave Neon Art",
+    "positive_suffix": "synthwave 80s retro aesthetics, glowing electric neon accents, cyan and magenta rim lighting, dark atmospheric reflective horizon, retro-futuristic digital art, 8k crisp details",
+    "negative_prompt": "washed out, pastel, vintage paper, daytime sun, blurry, draft, watermark, low quality"
+  },
+  {
+    "id": "isometric_claymation",
+    "name": "Isometric 3D Cozy Clay (Claymation)",
+    "positive_suffix": "charming isometric 3d miniature scene, handcrafted polymer clay model, soft plasticine fingerprint textures, warm studio ambient occlusion, cute playful diorama, rendered in Octane",
+    "negative_prompt": "flat 2d, sketch, realistic photograph, dark, scary, jagged edges, lowres, text"
+  },
+  {
+    "id": "retro_pop_art",
+    "name": "Retro 70s Pop Art Poster (Screenprint)",
+    "positive_suffix": "vintage 1970s pop art poster, silk-screen print halftone dot patterns, flat vibrant color blocking, groovy typography contours, retro mid-century modern aesthetic, bold graphic design",
+    "negative_prompt": "subtle, realistic photo, 3d render, muddy gradients, dark gothic, blurry, lowres"
+  },
+  {
+    "id": "fantasy_concept_art",
+    "name": "Epic Dark Fantasy Concept Art",
+    "positive_suffix": "epic dark fantasy character concept art, ornate intricate armor detailing, cinematic volumetric lighting, mystical glowing embers, masterpiece digital oil painting, sharp focus, 8k",
+    "negative_prompt": "cartoon, anime, deformed anatomy, blurry, low quality, oversaturated childish colors, watermark"
+  },
+  {
+    "id": "pixel_art_retro",
+    "name": "16-Bit Retro Pixel Art (Arcade Classic)",
+    "positive_suffix": "authentic 16-bit pixel art, classic retro gaming sprite, handcrafted dithering, vibrant limited color palette, clean grid pixel aesthetics, nostalgic arcade illustration",
+    "negative_prompt": "smooth gradients, antialiased vectors, photorealistic, blurry, 3d render, text"
+  }
+]

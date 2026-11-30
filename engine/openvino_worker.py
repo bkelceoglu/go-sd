@@ -27,7 +27,7 @@ def main():
         "percentage": 20,
         "message": f"Initializing OpenVINO runtime on {target_device}...",
         "model": os.path.basename(args.model),
-        "device": f"Intel Arc ({target_device})"
+        "device": f"OpenVINO ({target_device})"
     }) + "\n")
     sys.stdout.flush()
 
@@ -37,9 +37,9 @@ def main():
         sys.stdout.write(json.dumps({
             "status": "loading",
             "percentage": 50,
-            "message": f"Compiling OpenVINO graphs for Intel Arc {target_device}...",
+            "message": f"Compiling OpenVINO graphs for {target_device}...",
             "model": os.path.basename(args.model),
-            "device": f"Intel Arc ({target_device})"
+            "device": f"OpenVINO ({target_device})"
         }) + "\n")
         sys.stdout.flush()
 
@@ -50,7 +50,7 @@ def main():
             "percentage": 100,
             "message": f"OpenVINO model loaded successfully on {target_device}",
             "model": os.path.basename(args.model),
-            "device": f"Intel Arc GPU ({target_device})"
+            "device": f"OpenVINO ({target_device})"
         }) + "\n")
         sys.stdout.flush()
 
@@ -82,7 +82,7 @@ def main():
             sys.stdout.write(json.dumps({
                 "status": "unloaded",
                 "percentage": 100,
-                "message": "Intel Arc VRAM flushed (0 MB)"
+                "message": f"OpenVINO {target_device} memory flushed"
             }) + "\n")
             sys.stdout.flush()
             sys.exit(0)
@@ -91,7 +91,7 @@ def main():
             sys.stdout.write(json.dumps({
                 "status": "ready",
                 "model": os.path.basename(args.model),
-                "device": f"Intel Arc GPU ({target_device})"
+                "device": f"OpenVINO ({target_device})"
             }) + "\n")
             sys.stdout.flush()
             continue
@@ -139,7 +139,7 @@ def main():
                 "width": width,
                 "height": height,
                 "model": os.path.basename(args.model),
-                "device": f"Intel Arc ({target_device})"
+                "device": f"OpenVINO ({target_device})"
             }) + "\n")
             sys.stdout.flush()
 

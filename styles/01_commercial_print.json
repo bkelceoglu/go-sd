@@ -1,0 +1,26 @@
+[
+  {
+    "id": "wax_crayon",
+    "name": "Wax Crayon Drawing (High Texture)",
+    "positive_suffix": "wax crayon drawing, textured heavy paper, handcrafted art, vibrant colored wax, authentic naive stroke texture, isolated on pure white background",
+    "negative_prompt": "photo, 3d render, blurry, smooth plastic, complex background, text, watermark, signature"
+  },
+  {
+    "id": "black_ink_vector",
+    "name": "Black Ink Minimalist Logo (Vector Art)",
+    "positive_suffix": "black ink minimalist logo, flowing artistic silhouette lines, elegant vector art, solid black ink, high contrast, flat modern graphic icon, isolated on solid white background",
+    "negative_prompt": "circular frame, borders, plate, paper texture, realistic photo, shadows, gradient, 3D render, noise, blurry, draft"
+  },
+  {
+    "id": "vintage_watercolor",
+    "name": "Vintage Pastel Watercolor (Storybook Clipart)",
+    "positive_suffix": "delicate botanical watercolor illustration, soft vintage pastel palette, subtle wet paint bleeds, fine ink line contours, classic storybook art, isolated on pure white background",
+    "negative_prompt": "dark, harsh shadows, oversaturated, 3d render, photo, border, frame, cropped, text, watermark"
+  },
+  {
+    "id": "sticker_diecut",
+    "name": "Die-Cut Glossy Sticker (White Border)",
+    "positive_suffix": "cute die-cut sticker, bold clean vector lines, vivid saturated colors, thick white sticker border outline, slight 3d pop effect, glossy finish, isolated on solid dark grey background",
+    "negative_prompt": "blurry, realistic photo, pixelated, missing white border, cropped, noisy, watermark, text"
+  }
+]

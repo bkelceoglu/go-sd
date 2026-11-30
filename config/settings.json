@@ -1,0 +1,79 @@
+{
+  "server": {
+    "port": 8080,
+    "shutdown_timeout_sec": 5,
+    "max_batch_count": 8,
+    "batch_pause_ms": 300,
+    "default_width": 1024,
+    "default_height": 1024,
+    "max_random_seed": 2147483647
+  },
+  "paths": {
+    "styles_dir": "styles",
+    "web_dir": "web",
+    "output_dir": "output",
+    "safetensors_dir": "models/Stable-diffusion",
+    "openvino_dir": "models/OpenVINO",
+    "worker_script": "engine/worker.py",
+    "openvino_worker": "engine/openvino_worker.py"
+  },
+  "engine": {
+    "default_engine": "ipex",
+    "default_device": "xpu",
+    "default_openvino_device": "GPU",
+    "default_model": "",
+    "load_timeout_sec": 120,
+    "unload_timeout_ms": 1500,
+    "kill_timeout_ms": 2000
+  },
+  "huggingface": {
+    "base_url": "https://huggingface.co",
+    "api_timeout_sec": 15,
+    "tree_timeout_sec": 30,
+    "info_timeout_sec": 8,
+    "size_timeout_sec": 5,
+    "default_page_limit": 10,
+    "max_page_limit": 50,
+    "max_tags_display": 8,
+    "stream_buffer_kb": 1024,
+    "default_openvino_size_gb": 6.5,
+    "excluded_tags": [
+      "controlnet",
+      "text-to-speech"
+    ],
+    "ignored_openvino_suffixes": [
+      ".pt",
+      ".bin.tmp",
+      ".onnx"
+    ]
+  },
+  "export": {
+    "max_tags": 13,
+    "default_tags": [
+      "digital clipart",
+      "commercial license",
+      "instant download",
+      "high resolution",
+      "sublimation design",
+      "printable art",
+      "craft supplies",
+      "isolated white",
+      "graphic set",
+      "sticker design",
+      "pod art",
+      "vector style",
+      "digital paper"
+    ],
+    "square_cover_size": 2000,
+    "wide_cover_width": 1920,
+    "wide_cover_height": 1080,
+    "jpeg_quality": 92,
+    "description_template_path": "config/description_template.md",
+    "license_template_path": "config/license_template.txt",
+    "etsy_quantity": "999",
+    "etsy_materials": "Digital File, High Res JPG, Instant Download",
+    "etsy_who_made": "i_did",
+    "etsy_is_supply": "true",
+    "etsy_when_made": "2020_2026"
+  }
+}

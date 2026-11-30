@@ -1,0 +1,15 @@
+COMMERCIAL USE LICENSE AGREEMENT
+Bundle: {{.Title}}
+Date: {{.Date}}
+
+Grant of Rights:
+The purchaser is granted a non-exclusive, non-transferable license to use the included digital artwork for:
+1. Unlimited physical products (t-shirts, mugs, stickers, prints, totes).
+2. Small business commercial usage and Print-on-Demand (POD).
+3. Client work and finished digital compositions.
+
+Restrictions:
+1. You may NOT re-distribute, sub-license, or re-sell the raw image files.
+2. You may NOT share the archive with third parties.
+
+Enjoy your designs!

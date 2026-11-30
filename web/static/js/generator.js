@@ -93,7 +93,8 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
           if (progData.batch_total && progData.batch_total > 1) {
             genBtnText.textContent = `Rendering (${progData.batch_index}/${progData.batch_total})...`;
           } else {
-            genBtnText.textContent = 'Rendering on Intel Arc GPU...';
+            const devLabel = state.status?.device || 'Accelerator';
+            genBtnText.textContent = `Rendering on ${devLabel}...`;
           }
           if (onProgress) onProgress(progData);
         },
@@ -118,7 +119,8 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
     genBtn.disabled = isGen;
     if (isGen) {
       genSpinner.classList.remove('hidden');
-      genBtnText.textContent = 'Rendering on Intel Arc GPU...';
+      const devLabel = state.status?.device || 'Accelerator';
+      genBtnText.textContent = `Rendering on ${devLabel}...`;
       genBtn.classList.remove('ready');
     } else {
       genSpinner.classList.add('hidden');

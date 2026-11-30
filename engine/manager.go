@@ -2,21 +2,76 @@ package engine
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Manager supervises the lifecycle of the headless diffusion micro-worker (IPEX or OpenVINO).
+var (
+	// ErrModelNotLoaded indicates generation was requested while in standby mode.
+	ErrModelNotLoaded = errors.New("engine: model is not loaded in memory")
+	// ErrWorkerNotRunning indicates health checks failed because no worker is active.
+	ErrWorkerNotRunning = errors.New("engine: worker is not running")
+	// ErrLoadTimeout indicates the worker did not emit a ready signal within LoadTimeout.
+	ErrLoadTimeout = errors.New("engine: timeout waiting for worker ready signal")
+)
+
+type workerTarget struct {
+	pythonBin  string
+	scriptPath string
+	device     string
+	engineType string
+}
+
+// DefaultVenvRelativePath returns the OS-specific relative path to .venv's Python binary.
+func DefaultVenvRelativePath() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(".venv", "Scripts", "python.exe")
+	}
+	return filepath.Join(".venv", "bin", "python")
+}
+
+func resolveDefaultPythonPath() string {
+	if abs, err := filepath.Abs(DefaultVenvRelativePath()); err == nil {
+		if _, statErr := os.Stat(abs); statErr == nil {
+			return abs
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return "python"
+	}
+	return "python3"
+}
+
+func normalizeConfig(cfg Config) Config {
+	cfg.ActiveEngine = cmp.Or(cfg.ActiveEngine, EngineIPEX)
+	if cfg.PythonPath == "" {
+		cfg.PythonPath = resolveDefaultPythonPath()
+	}
+	cfg.OpenVINOPythonPath = cmp.Or(cfg.OpenVINOPythonPath, cfg.PythonPath)
+	cfg.WorkerScript = cmp.Or(cfg.WorkerScript, filepath.Join("engine", "worker.py"))
+	cfg.OpenVINOWorker = cmp.Or(cfg.OpenVINOWorker, filepath.Join("engine", "openvino_worker.py"))
+	cfg.SafetensorsDir = cmp.Or(cfg.SafetensorsDir, filepath.Join("models", "Stable-diffusion"))
+	cfg.OpenVINODir = cmp.Or(cfg.OpenVINODir, filepath.Join("models", "OpenVINO"))
+	cfg.Device = cmp.Or(cfg.Device, "xpu")
+	cfg.OpenVINODevice = cmp.Or(cfg.OpenVINODevice, "GPU")
+	cfg.LoadTimeout = cmp.Or(cfg.LoadTimeout, 120*time.Second)
+	cfg.UnloadTimeout = cmp.Or(cfg.UnloadTimeout, 1500*time.Millisecond)
+	cfg.KillTimeout = cmp.Or(cfg.KillTimeout, 2*time.Second)
+	return cfg
+}
+
+// Manager supervises the headless diffusion worker subprocess lifecycle.
 type Manager struct {
 	config    Config
 	cmd       *exec.Cmd
@@ -28,275 +83,224 @@ type Manager struct {
 	modelName string
 }
 
-// NewManager creates and initializes a new embedded engine manager.
-func NewManager(cfg Config) *Manager {
-	if cfg.ActiveEngine == "" {
-		cfg.ActiveEngine = "ipex"
-	}
-	if cfg.OpenVINOPythonPath == "" {
-		cfg.OpenVINOPythonPath = "/usr/bin/python3"
-	}
-	if cfg.OpenVINOWorker == "" {
-		cfg.OpenVINOWorker = "engine/openvino_worker.py"
-	}
-	return &Manager{
-		config: cfg,
-	}
+// New creates an initialized Manager with normalized fallback configuration.
+func New(cfg Config) *Manager {
+	return &Manager{config: normalizeConfig(cfg)}
 }
 
-// Start launches the worker subprocess and waits for the model ready signal.
+// Start launches the configured default model and waits for readiness.
 func (m *Manager) Start(ctx context.Context) error {
 	return m.LoadModel(ctx, m.config.ModelPath, nil)
 }
 
-// LoadModel loads a model using the currently active engine.
+// LoadModel loads modelPath using the currently selected engine.
 func (m *Manager) LoadModel(ctx context.Context, modelPath string, onProgress func(ModelProgress)) error {
-	m.mu.Lock()
-	engineType := m.config.ActiveEngine
-	m.mu.Unlock()
-	return m.LoadModelWithEngine(ctx, modelPath, engineType, onProgress)
+	return m.LoadModelWithEngine(ctx, modelPath, m.ActiveEngine(), onProgress)
 }
 
-// LoadModelWithEngine starts or switches the worker subprocess with the specified model and engine ("ipex" | "openvino").
-func (m *Manager) LoadModelWithEngine(ctx context.Context, modelPath string, engineType string, onProgress func(ModelProgress)) error {
+// LoadModelWithEngine starts or hot-swaps the worker subprocess for modelPath and engineType.
+func (m *Manager) LoadModelWithEngine(
+	ctx context.Context,
+	modelPath string,
+	engineType string,
+	onProgress func(ModelProgress),
+) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if engineType == "" {
-		engineType = "ipex"
-	}
-	m.config.ActiveEngine = engineType
+	m.updateTargetConfig(modelPath, engineType)
+	m.releaseExistingWorker(onProgress)
 
+	target := m.resolveWorkerTarget()
+	emitModelProgress(onProgress, ModelProgress{
+		Status:     "loading",
+		Percentage: 20,
+		Message:    fmt.Sprintf("Spawning %s worker on %s...", strings.ToUpper(target.engineType), target.device),
+		Model:      filepath.Base(m.config.ModelPath),
+		Engine:     target.engineType,
+	})
+
+	if err := m.spawnWorkerProcess(target); err != nil {
+		return err
+	}
+	return m.awaitReadySignal(ctx, onProgress)
+}
+
+func (m *Manager) updateTargetConfig(modelPath, engineType string) {
+	m.config.ActiveEngine = cmp.Or(engineType, m.config.ActiveEngine, EngineIPEX)
 	if modelPath != "" {
 		m.config.ModelPath = modelPath
 	}
+}
 
-	// If currently running, terminate and release old model first
-	if m.cmd != nil && m.cmd.Process != nil {
-		if onProgress != nil {
-			onProgress(ModelProgress{
-				Status:     "unloading",
-				Percentage: 10,
-				Message:    "Releasing previous model from memory...",
-				Engine:     engineType,
-			})
-		}
-		_ = m.terminateSubprocess()
+func (m *Manager) releaseExistingWorker(onProgress func(ModelProgress)) {
+	if m.cmd == nil || m.cmd.Process == nil {
+		return
 	}
+	emitModelProgress(onProgress, ModelProgress{
+		Status:     "unloading",
+		Percentage: 10,
+		Message:    "Releasing previous model from memory...",
+		Engine:     m.config.ActiveEngine,
+	})
+	m.terminateSubprocess(m.config.KillTimeout)
+}
 
-	var pythonBin, scriptPath, targetDev string
-	if engineType == "openvino" {
-		pythonBin = m.config.OpenVINOPythonPath
-		if pythonBin == "" {
-			pythonBin = "/usr/bin/python3"
-		}
-		scriptPath = m.config.OpenVINOWorker
-		if scriptPath == "" {
-			scriptPath = "engine/openvino_worker.py"
-		}
-		targetDev = "GPU"
-		if onProgress != nil {
-			onProgress(ModelProgress{
-				Status:     "loading",
-				Percentage: 20,
-				Message:    "Initializing OpenVINO GenAI runtime (Intel Arc XMX)...",
-				Model:      filepath.Base(m.config.ModelPath),
-				Engine:     "openvino",
-			})
-		}
-	} else {
-		pythonBin = m.config.PythonPath
-		if pythonBin == "" {
-			pythonBin = "python3"
-		}
-		scriptPath = m.config.WorkerScript
-		if scriptPath == "" {
-			scriptPath = "engine/worker.py"
-		}
-		targetDev = m.config.Device
-		if onProgress != nil {
-			onProgress(ModelProgress{
-				Status:     "loading",
-				Percentage: 20,
-				Message:    "Spawning PyTorch IPEX worker on " + targetDev + "...",
-				Model:      filepath.Base(m.config.ModelPath),
-				Engine:     "ipex",
-			})
+func (m *Manager) resolveWorkerTarget() workerTarget {
+	if m.config.ActiveEngine == EngineOpenVINO {
+		return workerTarget{
+			pythonBin:  cmp.Or(m.config.OpenVINOPythonPath, m.config.PythonPath),
+			scriptPath: m.config.OpenVINOWorker,
+			device:     m.config.OpenVINODevice,
+			engineType: EngineOpenVINO,
 		}
 	}
+	return workerTarget{
+		pythonBin:  m.config.PythonPath,
+		scriptPath: m.config.WorkerScript,
+		device:     m.config.Device,
+		engineType: EngineIPEX,
+	}
+}
 
-	args := []string{scriptPath, "--model", m.config.ModelPath}
-	if targetDev != "" {
-		args = append(args, "--device", targetDev)
+func (m *Manager) spawnWorkerProcess(target workerTarget) error {
+	args := []string{target.scriptPath, "--model", m.config.ModelPath}
+	if target.device != "" {
+		args = append(args, "--device", target.device)
 	}
 
-	cmd := exec.Command(pythonBin, args...)
+	cmd := exec.Command(target.pythonBin, args...)
 	cmd.Stderr = os.Stderr
 
-	stdin, err := cmd.StdinPipe()
+	stdin, stdoutPipe, err := openWorkerPipes(cmd)
 	if err != nil {
-		return fmt.Errorf("creating stdin pipe failed: %w", err)
+		return err
 	}
-
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		return fmt.Errorf("creating stdout pipe failed: %w", err)
-	}
-
 	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		stdoutPipe.Close()
-		return fmt.Errorf("launching %s worker process failed: %w", engineType, err)
+		_ = stdin.Close()
+		_ = stdoutPipe.Close()
+		return fmt.Errorf("launching %s worker: %w", target.engineType, err)
 	}
 
 	m.cmd = cmd
 	m.stdin = stdin
 	m.stdout = bufio.NewReader(stdoutPipe)
-
-	return m.awaitReadySignalWithProgress(ctx, onProgress)
+	return nil
 }
 
-func (m *Manager) awaitReadySignalWithProgress(ctx context.Context, onProgress func(ModelProgress)) error {
-	readyChan := make(chan error, 1)
+func openWorkerPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating worker stdin pipe: %w", err)
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, nil, fmt.Errorf("creating worker stdout pipe: %w", err)
+	}
+	return stdin, stdoutPipe, nil
+}
 
+func (m *Manager) awaitReadySignal(ctx context.Context, onProgress func(ModelProgress)) error {
+	readyCh := make(chan error, 1)
 	go func() {
-		for {
-			line, err := m.stdout.ReadString('\n')
-			if err != nil {
-				readyChan <- fmt.Errorf("reading worker stdout failed: %w", err)
-				return
-			}
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			var raw map[string]any
-			if err := json.Unmarshal([]byte(line), &raw); err != nil {
-				continue
-			}
-
-			status, _ := raw["status"].(string)
-			if status == "loading" {
-				var prog ModelProgress
-				if err := json.Unmarshal([]byte(line), &prog); err == nil && onProgress != nil {
-					onProgress(prog)
-				}
-				continue
-			}
-
-			if status == "ready" {
-				m.isReady = true
-				if dev, ok := raw["device"].(string); ok {
-					m.device = dev
-				}
-				if mdl, ok := raw["model"].(string); ok {
-					m.modelName = mdl
-				}
-				if onProgress != nil {
-					var prog ModelProgress
-					_ = json.Unmarshal([]byte(line), &prog)
-					onProgress(prog)
-				}
-				readyChan <- nil
-				return
-			}
-
-			if status == "error" {
-				errMsg, _ := raw["error"].(string)
-				if errMsg == "" {
-					errMsg, _ = raw["message"].(string)
-				}
-				readyChan <- fmt.Errorf("worker failed: %s", errMsg)
-				return
-			}
-		}
+		readyCh <- m.readStartupStream(onProgress)
 	}()
 
 	select {
-	case err := <-readyChan:
+	case err := <-readyCh:
 		return err
-	case <-time.After(120 * time.Second):
-		_ = m.terminateSubprocess()
-		return errors.New("timeout waiting for worker ready signal")
+	case <-time.After(m.config.LoadTimeout):
+		m.terminateSubprocess(m.config.KillTimeout)
+		return ErrLoadTimeout
 	case <-ctx.Done():
-		_ = m.terminateSubprocess()
+		m.terminateSubprocess(m.config.KillTimeout)
 		return ctx.Err()
 	}
 }
 
-// UnloadModel unloads any active model and flushes VRAM to 0 MB.
+func (m *Manager) readStartupStream(onProgress func(ModelProgress)) error {
+	for {
+		line, err := m.stdout.ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("reading worker startup output: %w", err)
+		}
+		done, streamErr := m.handleStartupLine(strings.TrimSpace(line), onProgress)
+		if done || streamErr != nil {
+			return streamErr
+		}
+	}
+}
+
+func (m *Manager) handleStartupLine(line string, onProgress func(ModelProgress)) (bool, error) {
+	if line == "" {
+		return false, nil
+	}
+	var prog ModelProgress
+	if err := json.Unmarshal([]byte(line), &prog); err != nil {
+		return false, nil
+	}
+	switch prog.Status {
+	case "loading":
+		emitModelProgress(onProgress, prog)
+		return false, nil
+	case "ready":
+		m.markReady(prog)
+		emitModelProgress(onProgress, prog)
+		return true, nil
+	case "error", "fatal_error":
+		msg := cmp.Or(prog.Error, prog.Message, "unknown startup failure")
+		return true, fmt.Errorf("worker startup failed: %s", msg)
+	default:
+		return false, nil
+	}
+}
+
+func (m *Manager) markReady(prog ModelProgress) {
+	m.isReady = true
+	m.device = prog.Device
+	m.modelName = prog.Model
+}
+
+// UnloadModel stops any running worker and reclaims accelerator memory.
 func (m *Manager) UnloadModel() error {
 	return m.UnloadModelWithProgress(context.Background(), nil)
 }
 
-// UnloadModelWithProgress unloads the active model and streams reclamation progress.
+// UnloadModelWithProgress stops any active worker while emitting milestone updates.
 func (m *Manager) UnloadModelWithProgress(ctx context.Context, onProgress func(ModelProgress)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.cmd == nil || m.cmd.Process == nil {
-		if onProgress != nil {
-			onProgress(ModelProgress{
-				Status:     "unloaded",
-				Percentage: 100,
-				Message:    "Engine is already in Standby (0 MB VRAM)",
-			})
-		}
+		emitModelProgress(onProgress, ModelProgress{
+			Status:     "unloaded",
+			Percentage: 100,
+			Message:    "Engine is already in standby (0 MB reserved)",
+		})
 		return nil
 	}
 
-	if onProgress != nil {
-		onProgress(ModelProgress{
-			Status:     "unloading",
-			Percentage: 20,
-			Message:    "Sending unload signal to diffusion worker...",
-		})
-	}
-
-	if m.stdin != nil {
-		exitReq := JobRequest{Command: "unload"}
-		b, _ := json.Marshal(exitReq)
-		_, _ = m.stdin.Write(append(b, '\n'))
-		_ = m.stdin.Close()
-	}
-
-	if onProgress != nil {
-		onProgress(ModelProgress{
-			Status:     "unloading",
-			Percentage: 60,
-			Message:    "Purging Intel Arc GPU memory & releasing pipeline...",
-		})
-	}
-
-	if m.cmd != nil && m.cmd.Process != nil {
-		done := make(chan error, 1)
-		go func() { done <- m.cmd.Wait() }()
-
-		select {
-		case <-time.After(1500 * time.Millisecond):
-			_ = m.cmd.Process.Kill()
-		case <-done:
-		}
-	}
-
-	m.cmd = nil
-	m.stdin = nil
-	m.stdout = nil
-	m.isReady = false
-
-	if onProgress != nil {
-		onProgress(ModelProgress{
-			Status:     "unloaded",
-			Percentage: 100,
-			Message:    "Model unloaded successfully. 0 MB VRAM reserved.",
-		})
-	}
-
-	return nil
+	emitModelProgress(onProgress, ModelProgress{
+		Status:     "unloading",
+		Percentage: 30,
+		Message:    "Signaling worker to flush device memory...",
+	})
+	m.terminateSubprocess(m.config.UnloadTimeout)
+	emitModelProgress(onProgress, ModelProgress{
+		Status:     "unloaded",
+		Percentage: 100,
+		Message:    "Model unloaded and accelerator memory released",
+	})
+	return ctx.Err()
 }
 
-// GenerateWithProgress sends a job request and streams progress updates.
+// Generate runs a single job without streaming intermediate step callbacks.
+func (m *Manager) Generate(ctx context.Context, req JobRequest) (*JobResult, error) {
+	return m.GenerateWithProgress(ctx, req, nil)
+}
+
+// GenerateWithProgress dispatches req to the active worker and streams step updates.
 func (m *Manager) GenerateWithProgress(
 	ctx context.Context,
 	req JobRequest,
@@ -305,289 +309,187 @@ func (m *Manager) GenerateWithProgress(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if !m.isReady || m.cmd == nil || m.cmd.Process == nil {
-		return nil, errors.New("model is not loaded in memory; please click 'Load Model' to activate engine")
+	if !m.isWorkerActive() {
+		return nil, ErrModelNotLoaded
+	}
+	if err := m.sendCommand(req); err != nil {
+		return nil, err
 	}
 
-	reqBytes, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("marshaling job request failed: %w", err)
-	}
-
-	// Write JSON line to worker stdin
-	if _, err := m.stdin.Write(append(reqBytes, '\n')); err != nil {
-		m.isReady = false
-		return nil, fmt.Errorf("writing to worker stdin failed: %w", err)
-	}
-
-	// Watch for context cancellation during generation
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			m.mu.Lock()
-			_ = m.terminateSubprocess()
-			m.mu.Unlock()
-		case <-stopWatch:
+	stopCancelWatch := context.AfterFunc(ctx, func() {
+		if m.cmd != nil && m.cmd.Process != nil {
+			_ = m.cmd.Process.Kill()
 		}
-	}()
+	})
+	defer stopCancelWatch()
 
+	return m.readGenerationStream(ctx, onProgress)
+}
+
+func (m *Manager) sendCommand(req JobRequest) error {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshaling worker request: %w", err)
+	}
+	if _, err := m.stdin.Write(append(payload, '\n')); err != nil {
+		m.isReady = false
+		return fmt.Errorf("writing to worker stdin: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) readGenerationStream(ctx context.Context, onProgress func(JobProgress)) (*JobResult, error) {
 	for {
 		line, err := m.stdout.ReadString('\n')
 		if err != nil {
 			m.isReady = false
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if errors.Is(err, io.EOF) {
-				return nil, errors.New("worker process terminated unexpectedly")
-			}
-			return nil, fmt.Errorf("reading worker output failed: %w", err)
+			return nil, wrapStreamReadError(ctx, err)
 		}
-
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		var raw map[string]any
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			continue
-		}
-
-		status, _ := raw["status"].(string)
-		if status == "progress" {
-			var prog JobProgress
-			if err := json.Unmarshal([]byte(line), &prog); err == nil && onProgress != nil {
-				onProgress(prog)
-			}
-			continue
-		}
-
-		if status == "success" || status == "error" {
-			var res JobResult
-			if err := json.Unmarshal([]byte(line), &res); err != nil {
-				return nil, fmt.Errorf("unmarshaling worker output failed: %w", err)
-			}
-			if res.Status == "error" {
-				return &res, fmt.Errorf("worker generation error: %s", res.Error)
-			}
-			res.Engine = m.config.ActiveEngine
-			return &res, nil
+		res, done, genErr := m.parseGenerationLine(strings.TrimSpace(line), onProgress)
+		if done || genErr != nil {
+			return res, genErr
 		}
 	}
 }
 
-// Generate sends a job request to the worker without progress callbacks.
-func (m *Manager) Generate(ctx context.Context, req JobRequest) (*JobResult, error) {
-	return m.GenerateWithProgress(ctx, req, nil)
+func wrapStreamReadError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, io.EOF) {
+		return errors.New("engine: worker process terminated unexpectedly")
+	}
+	return fmt.Errorf("reading worker output: %w", err)
 }
 
-// Ping checks if the worker is responsive.
+func (m *Manager) parseGenerationLine(line string, onProgress func(JobProgress)) (*JobResult, bool, error) {
+	if line == "" {
+		return nil, false, nil
+	}
+	var raw struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		return nil, false, nil
+	}
+	switch raw.Status {
+	case "progress":
+		emitJobProgress(line, onProgress)
+		return nil, false, nil
+	case "success", "error":
+		res, err := decodeJobResult(line, m.config.ActiveEngine)
+		return res, true, err
+	default:
+		return nil, false, nil
+	}
+}
+
+func emitJobProgress(line string, onProgress func(JobProgress)) {
+	if onProgress == nil {
+		return
+	}
+	var prog JobProgress
+	if err := json.Unmarshal([]byte(line), &prog); err == nil {
+		onProgress(prog)
+	}
+}
+
+func decodeJobResult(line, activeEngine string) (*JobResult, error) {
+	var res JobResult
+	if err := json.Unmarshal([]byte(line), &res); err != nil {
+		return nil, fmt.Errorf("decoding worker result: %w", err)
+	}
+	if res.Status == "error" {
+		return &res, fmt.Errorf("worker generation failed: %s", res.Error)
+	}
+	res.Engine = activeEngine
+	return &res, nil
+}
+
+// Ping verifies that the active worker process responds to a health check.
 func (m *Manager) Ping(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if !m.isReady || m.stdin == nil {
-		return errors.New("worker is not running")
+	if !m.isWorkerActive() {
+		return ErrWorkerNotRunning
 	}
-
-	pingReq := JobRequest{Command: "ping"}
-	reqBytes, _ := json.Marshal(pingReq)
-	if _, err := m.stdin.Write(append(reqBytes, '\n')); err != nil {
-		m.isReady = false
+	if err := m.sendCommand(JobRequest{Command: "ping"}); err != nil {
 		return err
 	}
-
 	line, err := m.stdout.ReadString('\n')
-	if err == nil {
-		var res JobResult
-		if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &res); err == nil && res.Status == "pong" {
-			return nil
-		}
+	if err != nil {
+		return fmt.Errorf("reading ping response: %w", err)
 	}
-	return errors.New("ping response invalid")
+	var res JobResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &res); err != nil || res.Status != "pong" {
+		return errors.New("engine: invalid ping response")
+	}
+	return ctx.Err()
 }
 
-// Close gracefully terminates the worker.
+// Close terminates any active worker subprocess cleanly.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	return m.terminateSubprocess()
+	m.terminateSubprocess(m.config.KillTimeout)
+	return nil
 }
 
-func (m *Manager) terminateSubprocess() error {
+func (m *Manager) terminateSubprocess(gracePeriod time.Duration) {
 	m.isReady = false
 	if m.stdin != nil {
-		exitReq := JobRequest{Command: "unload"}
-		b, _ := json.Marshal(exitReq)
+		b, _ := json.Marshal(JobRequest{Command: "unload"})
 		_, _ = m.stdin.Write(append(b, '\n'))
 		_ = m.stdin.Close()
 	}
-
 	if m.cmd != nil && m.cmd.Process != nil {
-		done := make(chan error, 1)
-		go func() { done <- m.cmd.Wait() }()
-
-		select {
-		case <-time.After(2 * time.Second):
-			_ = m.cmd.Process.Kill()
-		case <-done:
-		}
+		waitOrKillProcess(m.cmd, gracePeriod)
 	}
 	m.cmd = nil
 	m.stdin = nil
 	m.stdout = nil
-	return nil
 }
 
-// GetInfo returns the current active device, model name, and engine.
-func (m *Manager) GetInfo() (device string, model string, isReady bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.device, m.modelName, m.isReady && m.cmd != nil && m.cmd.Process != nil
-}
+func waitOrKillProcess(cmd *exec.Cmd, gracePeriod time.Duration) {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 
-// GetActiveEngine returns the current engine ("ipex" or "openvino").
-func (m *Manager) GetActiveEngine() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.config.ActiveEngine == "" {
-		return "ipex"
+	select {
+	case <-done:
+	case <-time.After(gracePeriod):
+		_ = cmd.Process.Kill()
+		<-done
 	}
-	return m.config.ActiveEngine
 }
 
-// GetConfig returns the manager's current configuration.
-func (m *Manager) GetConfig() Config {
+// Info returns the active device label, loaded model name, and readiness state.
+func (m *Manager) Info() (device string, model string, isReady bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.device, m.modelName, m.isWorkerActive()
+}
+
+// ActiveEngine returns the currently selected engine identifier.
+func (m *Manager) ActiveEngine() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return cmp.Or(m.config.ActiveEngine, EngineIPEX)
+}
+
+// ConfigSnapshot returns a value copy of the current engine configuration.
+func (m *Manager) ConfigSnapshot() Config {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.config
 }
 
-// ScanAvailableModels detects checkpoints based on the engineFilter ("ipex", "openvino", or "" for all).
-func (m *Manager) ScanAvailableModels(modelsDir string, engineFilter string) []ModelInfo {
-	m.mu.Lock()
-	activePath := m.config.ModelPath
-	isReady := m.isReady && m.cmd != nil && m.cmd.Process != nil
-	activeEngine := m.config.ActiveEngine
-	m.mu.Unlock()
+func (m *Manager) isWorkerActive() bool {
+	return m.isReady && m.cmd != nil && m.cmd.Process != nil
+}
 
-	models := make([]ModelInfo, 0)
-	seenPaths := make(map[string]bool)
-
-	// 1. Scan IPEX (.safetensors) models if filter is empty or "ipex"
-	if engineFilter == "" || engineFilter == "all" || engineFilter == "ipex" {
-		searchDirs := []string{modelsDir, "models/Stable-diffusion", "models"}
-		for _, dir := range searchDirs {
-			if dir == "" {
-				continue
-			}
-			if _, err := os.Stat(dir); os.IsNotExist(err) {
-				continue
-			}
-			_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-				if err != nil || info == nil || info.IsDir() {
-					return nil
-				}
-				// Skip OpenVINO folder when scanning safetensors
-				if strings.Contains(path, "models/OpenVINO") {
-					return nil
-				}
-				if strings.HasSuffix(strings.ToLower(info.Name()), ".safetensors") {
-					absPath, err := filepath.Abs(path)
-					if err != nil {
-						absPath = path
-					}
-					if seenPaths[absPath] {
-						return nil
-					}
-					seenPaths[absPath] = true
-
-					name := strings.TrimSuffix(info.Name(), ".safetensors")
-					fileSize := info.Size()
-					if fi, err := os.Stat(path); err == nil && fi != nil {
-						fileSize = fi.Size()
-					}
-					sizeGB := float64(fileSize) / (1024 * 1024 * 1024)
-					models = append(models, ModelInfo{
-						Name:     name,
-						Filename: info.Name(),
-						Path:     absPath,
-						SizeGB:   math.Round(sizeGB*10) / 10,
-						IsActive: absPath == activePath && isReady && activeEngine == "ipex",
-						Engine:   "ipex",
-					})
-				}
-				return nil
-			})
-		}
+func emitModelProgress(fn func(ModelProgress), prog ModelProgress) {
+	if fn != nil {
+		fn(prog)
 	}
-
-	// 2. Scan OpenVINO models if filter is empty or "openvino"
-	if engineFilter == "" || engineFilter == "all" || engineFilter == "openvino" {
-		ovDir := "models/OpenVINO"
-		if entries, err := os.ReadDir(ovDir); err == nil {
-			for _, entry := range entries {
-				fullPath := filepath.Join(ovDir, entry.Name())
-				absPath, err := filepath.Abs(fullPath)
-				if err != nil {
-					absPath = fullPath
-				}
-
-				if entry.IsDir() {
-					// Check if this directory contains OpenVINO files (.xml or model_index.json)
-					hasXML := false
-					var totalBytes int64 = 0
-					_ = filepath.Walk(fullPath, func(p string, fi os.FileInfo, e error) error {
-						if e == nil && fi != nil && !fi.IsDir() {
-							totalBytes += fi.Size()
-							if strings.HasSuffix(strings.ToLower(fi.Name()), ".xml") || fi.Name() == "model_index.json" {
-								hasXML = true
-							}
-						}
-						return nil
-					})
-
-					if hasXML && !seenPaths[absPath] {
-						seenPaths[absPath] = true
-						sizeGB := float64(totalBytes) / (1024 * 1024 * 1024)
-						models = append(models, ModelInfo{
-							Name:     entry.Name(),
-							Filename: entry.Name(),
-							Path:     absPath,
-							SizeGB:   math.Round(sizeGB*10) / 10,
-							IsActive: absPath == activePath && isReady && activeEngine == "openvino",
-							Engine:   "openvino",
-						})
-					}
-				} else if strings.HasSuffix(strings.ToLower(entry.Name()), ".xml") {
-					// Loose single XML model
-					if !seenPaths[absPath] {
-						seenPaths[absPath] = true
-						fi, _ := entry.Info()
-						var sz int64 = 0
-						if fi != nil {
-							sz = fi.Size()
-						}
-						sizeGB := float64(sz) / (1024 * 1024 * 1024)
-						name := strings.TrimSuffix(entry.Name(), ".xml")
-						models = append(models, ModelInfo{
-							Name:     name,
-							Filename: entry.Name(),
-							Path:     absPath,
-							SizeGB:   math.Round(sizeGB*10) / 10,
-							IsActive: absPath == activePath && isReady && activeEngine == "openvino",
-							Engine:   "openvino",
-						})
-					}
-				}
-			}
-		}
-	}
-
-	return models
 }

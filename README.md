@@ -29,16 +29,23 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 
 ## Quick Start
 
-### 1. Get GO-SD
-Download the binary for your OS from [Releases](https://github.com/bkelceoglu/go-sd/releases), or build from source:
+### 1. Get GO-SD & Setup Worker Environment
+Clone the repository, create the isolated `.venv` Python worker environment for your hardware, and build the binary:
 
 ```bash
 git clone https://github.com/bkelceoglu/go-sd.git
 cd go-sd
+
+# Choose ONE setup target matching your hardware:
+make setup-xpu       # Intel Arc GPU (PyTorch XPU + OpenVINO GenAI)
+make setup-cuda      # NVIDIA GPU (CUDA)
+make setup-openvino  # Lightweight OpenVINO GenAI only (no PyTorch)
+make setup-cpu       # CPU-only
+
 make build
 ```
 
-*(Or install directly with Go: `go install github.com/bkelceoglu/go-sd/cmd@latest`)*
+*(Tip: Install [`uv`](https://docs.astral.sh/uv/) for 10x faster `.venv` creation; `make setup-*` automatically falls back to standard `python3 -m venv` + `pip` if `uv` is not installed.)*
 
 ### 2. Add a Model
 Drop your `.safetensors` file into:
@@ -62,14 +69,18 @@ Then open **http://localhost:8080** in your browser and click **Load Model**.
 
 ---
 
-## Options
+## Options & Configuration
+
+All runtime limits, paths, HuggingFace Hub settings, and export templates live in [`config/settings.json`](config/settings.json), while prompt style presets live as user-editable `.json` / `.ini` files in [`styles/`](styles/README.md) (hot-reloaded without restarting the server).
 
 | Flag | Default | Description |
 |---|---|---|
-| `-port` | `8080` | Web UI port |
-| `-device` | `xpu` | Compute device (`xpu`, `cuda`, `cpu`) |
-| `-python` | `.venv/bin/python` | Python executable path |
-| `-model` | `models/Stable-diffusion/juggernautXL_version2.safetensors` | Default checkpoint path |
+| `-config` | `config/settings.json` | Studio JSON configuration file |
+| `-port` | `8080` *(from config)* | Web UI listening port override |
+| `-device` | `xpu` *(from config)* | Compute device override (`xpu`, `cuda`, `cpu`) |
+| `-python` | `.venv/bin/python` | Python executable inside virtual environment |
+| `-model` | *(auto-detect)* | Optional default checkpoint path |
+| `-styles` | `styles` *(from config)* | Custom style presets directory override |
 | `-version` | `false` | Show version and exit |
 
 ---
