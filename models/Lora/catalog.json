@@ -1,0 +1,29 @@
+[
+  {
+    "id": "add-detail-xl",
+    "name": "Detail Tweaker XL (Photorealistic Micro-Detail)",
+    "filename": "add-detail-xl.safetensors",
+    "default_weight": 0.7,
+    "trigger_words": "",
+    "style_ids": ["realistic_photo"],
+    "keywords": ["detail", "photorealistic", "portrait", "raw", "sharp", "35mm"]
+  },
+  {
+    "id": "skin_texture_style_v4",
+    "name": "Detailed Skin Texture XL v4 (Skin Pores & Realism)",
+    "filename": "skin texture style v4.safetensors",
+    "default_weight": 0.65,
+    "trigger_words": "detailed skin texture, natural skin pores",
+    "style_ids": ["realistic_photo", "erotic_boudoir"],
+    "keywords": ["skin", "pores", "face", "closeup", "natural"]
+  },
+  {
+    "id": "dynamic_anatomy",
+    "name": "Dynamic Anatomy XL (Body & NSFW Proportions)",
+    "filename": "dynamic anatomy.safetensors",
+    "default_weight": 0.8,
+    "trigger_words": "natural anatomy, realistic body proportions",
+    "style_ids": ["erotic_boudoir"],
+    "keywords": ["nude", "naked", "nsfw", "boudoir", "erotic", "intimate", "anatomy", "body"]
+  }
+]

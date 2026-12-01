@@ -1855,3 +1855,17 @@ input[type="range"] {
   flex: 1;
   min-width: 0;
 }
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  cursor: pointer;
+}
+
+.control-dimmed,
+.slider-row.control-dimmed {
+  opacity: 0.45;
+  transition: opacity 0.15s ease;
+}

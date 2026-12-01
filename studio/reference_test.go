@@ -125,7 +125,7 @@ func TestHandleGenerate_StagesStyleAndSubjectReferencesAndCleansUp(t *testing.T)
 	srv, err := studio.NewServer(studio.ServerDeps{
 		Manager:      mockMgr,
 		Exporter:     studio.NewExporter(paths.OutputDir, cfg.Export),
-		Downloader:   studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, cfg.HuggingFace),
+		Downloader:   studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, paths.LoraDir, cfg.HuggingFace),
 		Styles:       studio.NewStyleStore(paths.StylesDir),
 		ServerCfg:    cfg.Server,
 		PathsCfg:     paths,

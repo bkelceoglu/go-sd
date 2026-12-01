@@ -1,6 +1,8 @@
-import { generateArtStream } from './api.js?v=15';
-import { state } from './state.js?v=15';
-import { focusModelPanel } from './model_manager.js?v=15';
+import { generateArtStream } from './api.js?v=16';
+import { state } from './state.js?v=16';
+import { focusModelPanel } from './model_manager.js?v=16';
+
+let loadedLoras = [];
 
 const refState = {
   styleDataURL: '',
@@ -60,6 +62,39 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
   cfgInput.addEventListener('input', (e) => {
     cfgVal.textContent = parseFloat(e.target.value).toFixed(1);
   });
+
+  const hiresEnabledInput = document.getElementById('hiresEnabledInput');
+  const hiresScaleInput = document.getElementById('hiresScaleInput');
+  const hiresScaleVal = document.getElementById('hiresScaleVal');
+  const hiresDenoiseInput = document.getElementById('hiresDenoiseInput');
+  const hiresDenoiseVal = document.getElementById('hiresDenoiseVal');
+  hiresScaleInput?.addEventListener('input', (e) => {
+    if (hiresScaleVal) hiresScaleVal.textContent = `${parseFloat(e.target.value).toFixed(2)}x`;
+  });
+  hiresDenoiseInput?.addEventListener('input', (e) => {
+    if (hiresDenoiseVal) hiresDenoiseVal.textContent = parseFloat(e.target.value).toFixed(2);
+  });
+  syncToggleGroup(hiresEnabledInput, [hiresScaleInput, hiresDenoiseInput]);
+
+  const loraSelect = document.getElementById('loraSelect');
+  const loraWeightInput = document.getElementById('loraWeightInput');
+  const loraWeightVal = document.getElementById('loraWeightVal');
+  loraWeightInput?.addEventListener('input', (e) => {
+    if (loraWeightVal && !loraWeightInput.disabled) {
+      loraWeightVal.textContent = parseFloat(e.target.value).toFixed(2);
+    }
+  });
+  loraSelect?.addEventListener('change', () => syncLoraWeightControl());
+  syncLoraWeightControl();
+
+  const detailerEnabledInput = document.getElementById('detailerEnabledInput');
+  const detailerModeSelect = document.getElementById('detailerModeSelect');
+  const detailerDenoiseInput = document.getElementById('detailerDenoiseInput');
+  const detailerDenoiseVal = document.getElementById('detailerDenoiseVal');
+  detailerDenoiseInput?.addEventListener('input', (e) => {
+    if (detailerDenoiseVal) detailerDenoiseVal.textContent = parseFloat(e.target.value).toFixed(2);
+  });
+  syncToggleGroup(detailerEnabledInput, [detailerModeSelect, detailerDenoiseInput]);
 
   randomSeedBtn.addEventListener('click', () => {
     seedInput.value = Math.floor(Math.random() * 2147483647);
@@ -162,7 +197,16 @@ function buildGenerationPayload(presetSelect, widthInput, heightInput, stepsInpu
     steps: parseInt(stepsInput.value, 10),
     cfg_scale: parseFloat(cfgInput.value),
     seed: parseInt(seedInput.value, 10),
-    batch_count: parseInt(document.getElementById('batchCountSelect').value, 10)
+    batch_count: parseInt(document.getElementById('batchCountSelect').value, 10),
+    scheduler: document.getElementById('schedulerSelect')?.value || 'euler_a',
+    hires_enabled: Boolean(document.getElementById('hiresEnabledInput')?.checked),
+    hires_scale: parseFloat(document.getElementById('hiresScaleInput')?.value || '1.5'),
+    hires_denoise: parseFloat(document.getElementById('hiresDenoiseInput')?.value || '0.4'),
+    lora_id: document.getElementById('loraSelect')?.value || 'auto',
+    lora_weight: parseFloat(document.getElementById('loraWeightInput')?.value || '0.7'),
+    detailer_enabled: Boolean(document.getElementById('detailerEnabledInput')?.checked),
+    detailer_mode: document.getElementById('detailerModeSelect')?.value || 'auto',
+    detailer_denoise: parseFloat(document.getElementById('detailerDenoiseInput')?.value || '0.35')
   };
 
   if (refState.styleDataURL) {
@@ -269,16 +313,26 @@ function syncStylePresetLock() {
 function refreshPresetPreviewText() {
   const presetSelect = document.getElementById('presetSelect');
   const presetPreview = document.getElementById('presetSuffixPreview');
+  const negativePreview = document.getElementById('presetNegativePreview');
   if (!presetSelect || !presetPreview) return;
 
   if (refState.styleDataURL) {
     presetPreview.textContent = 'Disabled: Style is extracted directly from your Style Reference Image.';
-    return;
+  } else {
+    const selected = state.presets.find(p => p.id === presetSelect.value);
+    presetPreview.textContent = (selected && selected.positive_suffix)
+      ? `Applied suffix: "${selected.positive_suffix}"`
+      : '';
   }
-  const selected = state.presets.find(p => p.id === presetSelect.value);
-  presetPreview.textContent = (selected && selected.positive_suffix)
-    ? `Applied suffix: "${selected.positive_suffix}"`
-    : '';
+
+  if (negativePreview) {
+    const effective = refState.styleDataURL
+      ? state.presets.find(p => p.id === 'raw_custom')
+      : state.presets.find(p => p.id === presetSelect.value);
+    negativePreview.textContent = (effective && effective.negative_prompt)
+      ? `Applied style negative: "${effective.negative_prompt}"`
+      : '';
+  }
 }
 
 function normalizeImageToJPEGDataURL(file, maxEdge = 1536) {
@@ -342,6 +396,63 @@ function applyNegativePreset(presets, shouldAppend) {
 function mergeNegativeTerms(current, addition) {
   const terms = [current, addition].join(',').split(',').map(t => t.trim()).filter(Boolean);
   return [...new Set(terms)].join(', ');
+}
+
+export function populateLoras(loras) {
+  loadedLoras = Array.isArray(loras) ? loras : [];
+  const select = document.getElementById('loraSelect');
+  if (!select) return;
+  const prev = select.value || 'auto';
+  select.length = 2;
+  loadedLoras.forEach(item => {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = `${item.name} (${item.size_mb.toFixed(0)} MB)`;
+    select.appendChild(opt);
+  });
+  if ([...select.options].some(o => o.value === prev)) {
+    select.value = prev;
+  }
+  syncLoraWeightControl();
+}
+
+function syncLoraWeightControl() {
+  const select = document.getElementById('loraSelect');
+  const input = document.getElementById('loraWeightInput');
+  const valEl = document.getElementById('loraWeightVal');
+  if (!select || !input || !valEl) return;
+
+  const row = input.closest('.slider-row');
+  const choice = select.value;
+  if (choice === 'auto' || choice === 'none') {
+    input.disabled = true;
+    row?.classList.add('control-dimmed');
+    valEl.textContent = choice === 'auto' ? 'Auto' : 'Off';
+    return;
+  }
+
+  input.disabled = false;
+  row?.classList.remove('control-dimmed');
+  const matched = loadedLoras.find(item => item.id === choice);
+  if (matched && matched.default_weight > 0) {
+    input.value = matched.default_weight.toFixed(2);
+  }
+  valEl.textContent = parseFloat(input.value).toFixed(2);
+}
+
+function syncToggleGroup(checkboxEl, controls) {
+  if (!checkboxEl) return;
+  const apply = () => {
+    const enabled = Boolean(checkboxEl.checked);
+    controls.forEach(ctrl => {
+      if (!ctrl) return;
+      ctrl.disabled = !enabled;
+      const wrapper = ctrl.closest('.slider-row, .form-group');
+      wrapper?.classList.toggle('control-dimmed', !enabled);
+    });
+  };
+  checkboxEl.addEventListener('change', apply);
+  apply();
 }
 
 export function populatePresets(presets) {

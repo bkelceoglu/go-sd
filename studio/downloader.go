@@ -116,19 +116,24 @@ type HFDownloader struct {
 	tasks       map[string]*DownloadTask
 	modelsDir   string
 	openvinoDir string
+	loraDir     string
 	cfg         config.HuggingFace
 	streamHTTP  *http.Client
 }
 
-// NewHFDownloader initializes a dual-engine Hub downloader.
-func NewHFDownloader(modelsDir, openvinoDir string, cfg config.HuggingFace) *HFDownloader {
+// NewHFDownloader initializes a multi-target Hub downloader.
+func NewHFDownloader(modelsDir, openvinoDir, loraDir string, cfg config.HuggingFace) *HFDownloader {
 	_ = os.MkdirAll(modelsDir, 0755)
 	_ = os.MkdirAll(openvinoDir, 0755)
+	if loraDir != "" {
+		_ = os.MkdirAll(loraDir, 0755)
+	}
 	cfg.BaseURL = strings.TrimRight(cmp.Or(cfg.BaseURL, "https://huggingface.co"), "/")
 	return &HFDownloader{
 		tasks:       map[string]*DownloadTask{},
 		modelsDir:   modelsDir,
 		openvinoDir: openvinoDir,
+		loraDir:     loraDir,
 		cfg:         cfg,
 		streamHTTP:  &http.Client{Timeout: 0},
 	}
@@ -299,6 +304,12 @@ func (d *HFDownloader) buildSearchURL(query, engineType string) string {
 		}
 		return fmt.Sprintf("%s/api/models?search=%s&filter=text-to-image&limit=%d&full=true", d.cfg.BaseURL, url.QueryEscape("openvino "+q), limit)
 	}
+	if engineType == engine.EngineLora {
+		if q == "" {
+			return fmt.Sprintf("%s/api/models?search=sdxl+lora&filter=text-to-image,lora&sort=downloads&direction=-1&limit=%d&full=true", d.cfg.BaseURL, limit)
+		}
+		return fmt.Sprintf("%s/api/models?search=%s&filter=text-to-image,lora&limit=%d&full=true", d.cfg.BaseURL, url.QueryEscape(q), limit)
+	}
 	if q == "" {
 		return fmt.Sprintf("%s/api/models?search=xl&filter=text-to-image,safetensors&sort=lastModified&direction=-1&limit=%d&full=true", d.cfg.BaseURL, limit)
 	}
@@ -342,7 +353,7 @@ func (d *HFDownloader) buildModelCandidate(id string, raw map[string]any, engine
 	if engineType == engine.EngineOpenVINO {
 		return d.attachOpenVINOPackage(base), true
 	}
-	return d.attachSafetensorsFiles(base, raw)
+	return d.attachSafetensorsFiles(base, raw, engineType)
 }
 
 func (d *HFDownloader) attachOpenVINOPackage(base HFModelItem) HFModelItem {
@@ -357,8 +368,8 @@ func (d *HFDownloader) attachOpenVINOPackage(base HFModelItem) HFModelItem {
 	return base
 }
 
-func (d *HFDownloader) attachSafetensorsFiles(base HFModelItem, raw map[string]any) (HFModelItem, bool) {
-	files := d.extractSafetensorsFiles(base.ID, raw)
+func (d *HFDownloader) attachSafetensorsFiles(base HFModelItem, raw map[string]any, engineType string) (HFModelItem, bool) {
+	files := d.extractSafetensorsFiles(base.ID, raw, engineType)
 	if len(files) == 0 {
 		return HFModelItem{}, false
 	}
@@ -383,11 +394,12 @@ func (d *HFDownloader) isExcludedByTags(item map[string]any) bool {
 	return false
 }
 
-func (d *HFDownloader) extractSafetensorsFiles(repoID string, item map[string]any) []HFModelFile {
+func (d *HFDownloader) extractSafetensorsFiles(repoID string, item map[string]any, engineType string) []HFModelFile {
 	siblings, ok := item["siblings"].([]any)
 	if !ok {
 		return nil
 	}
+	isLora := engineType == engine.EngineLora
 	files := []HFModelFile{}
 	for _, s := range siblings {
 		sm, isMap := s.(map[string]any)
@@ -395,7 +407,16 @@ func (d *HFDownloader) extractSafetensorsFiles(repoID string, item map[string]an
 			continue
 		}
 		filename, _ := sm["rfilename"].(string)
-		if isPrimarySafetensorsFile(filename) {
+		if isLora {
+			if !strings.HasSuffix(strings.ToLower(filename), ".safetensors") {
+				continue
+			}
+			files = append(files, HFModelFile{
+				Filename:    filename,
+				DownloadURL: fmt.Sprintf("%s/%s/resolve/main/%s", d.cfg.BaseURL, repoID, filename),
+				IsInstalled: d.isLoraInstalled(filepath.Base(filename)),
+			})
+		} else if isPrimarySafetensorsFile(filename) {
 			files = append(files, HFModelFile{
 				Filename:    filename,
 				DownloadURL: fmt.Sprintf("%s/%s/resolve/main/%s", d.cfg.BaseURL, repoID, filename),
@@ -415,6 +436,14 @@ func isPrimarySafetensorsFile(filename string) bool {
 
 func (d *HFDownloader) isFileInstalled(filename string) bool {
 	_, err := os.Stat(filepath.Join(d.modelsDir, filename))
+	return err == nil
+}
+
+func (d *HFDownloader) isLoraInstalled(filename string) bool {
+	if d.loraDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(d.loraDir, filename))
 	return err == nil
 }
 
@@ -535,7 +564,11 @@ func (d *HFDownloader) downloadSnapshotFiles(ctx context.Context, task *Download
 }
 
 func (d *HFDownloader) executeSingleFileDownload(ctx context.Context, task *DownloadTask) {
-	destPath := filepath.Join(d.modelsDir, filepath.Base(task.Filename))
+	targetDir := d.modelsDir
+	if task.Engine == engine.EngineLora && d.loraDir != "" {
+		targetDir = d.loraDir
+	}
+	destPath := filepath.Join(targetDir, filepath.Base(task.Filename))
 	var downloaded int64
 	spec := streamSpec{
 		task:       task,
@@ -550,7 +583,48 @@ func (d *HFDownloader) executeSingleFileDownload(ctx context.Context, task *Down
 		return
 	}
 	d.completeTask(task)
+	if task.Engine == engine.EngineLora && d.loraDir != "" {
+		d.registerDownloadedLora(ctx, task)
+	}
 	log.Printf("[HF DOWNLOAD COMPLETE] %s saved to %s", task.Filename, destPath)
+}
+
+func (d *HFDownloader) registerDownloadedLora(ctx context.Context, task *DownloadTask) {
+	base := filepath.Base(task.Filename)
+	id := strings.TrimSuffix(base, filepath.Ext(base))
+	keywords := extractLoraKeywords(task.RepoID, id)
+	if detail, err := d.ModelInfo(ctx, task.RepoID); err == nil {
+		for _, tag := range detail.Tags {
+			cleaned := strings.ToLower(strings.TrimSpace(tag))
+			if cleaned != "" && cleaned != "lora" && cleaned != "sdxl" && cleaned != "safetensors" {
+				keywords = append(keywords, cleaned)
+			}
+		}
+	}
+	_ = NewLoraStore(d.loraDir).RegisterIfMissing(LoraEntry{
+		ID:            id,
+		Name:          id,
+		Filename:      base,
+		DefaultWeight: 0.7,
+		Keywords:      keywords,
+	})
+}
+
+func extractLoraKeywords(repoID, id string) []string {
+	raw := strings.ToLower(repoID + " " + id)
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '/' || r == '_' || r == '-' || r == '.' || r == ' '
+	})
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len(p) < 3 || p == "lora" || p == "sdxl" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 func (d *HFDownloader) streamToFile(ctx context.Context, spec streamSpec, useContentLength bool) error {

@@ -19,6 +19,10 @@ os.environ.setdefault("DIFFUSERS_VERBOSITY", "error")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 
+_ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _ENGINE_DIR not in sys.path:
+    sys.path.insert(0, _ENGINE_DIR)
+
 
 def emit_json(payload: dict) -> None:
     sys.stdout.write(json.dumps(payload) + "\n")
@@ -174,6 +178,7 @@ class IPAdapterController:
     def __init__(self, pipe):
         self.pipe = pipe
         self.loaded_key = None
+        self.last_scale = None
         from PIL import Image
 
         self.blank_pil = Image.new("RGB", (224, 224), (128, 128, 128))
@@ -186,8 +191,10 @@ class IPAdapterController:
 
         if not has_style and not has_subject:
             if self.loaded_key is not None:
-                self.pipe.set_ip_adapter_scale([0.0, 0.0])
+                self.last_scale = [0.0, 0.0]
+                self.pipe.set_ip_adapter_scale(self.last_scale)
                 return {"ip_adapter_image": [self.blank_pil, self.blank_pil]}
+            self.last_scale = None
             return {}
 
         is_human_face = False
@@ -217,8 +224,19 @@ class IPAdapterController:
         else:
             subject_scale = 0.0
 
-        self.pipe.set_ip_adapter_scale([style_scale, subject_scale])
+        self.last_scale = [style_scale, subject_scale]
+        self.pipe.set_ip_adapter_scale(self.last_scale)
         return {"ip_adapter_image": [style_img, subject_img]}
+
+    def neutralize_for_inpaint(self) -> dict:
+        if self.loaded_key is None:
+            return {}
+        self.pipe.set_ip_adapter_scale([0.0, 0.0])
+        return {"ip_adapter_image": [self.blank_pil, self.blank_pil]}
+
+    def restore_last_scale(self) -> None:
+        if self.loaded_key is not None and self.last_scale is not None:
+            self.pipe.set_ip_adapter_scale(self.last_scale)
 
     @staticmethod
     def _build_subject_scale(s: float, is_human_face: bool) -> dict:
@@ -422,7 +440,146 @@ def build_latent_previewer():
     return latents_to_b64_preview
 
 
-def run_generation_job(pipe, ip_ctrl: IPAdapterController, preview_fn, req: dict, target_device: str) -> None:
+def _apply_scheduler(pipe, scheduler_name: str, base_cfg: dict) -> None:
+    from diffusers import (
+        DPMSolverMultistepScheduler,
+        EulerAncestralDiscreteScheduler,
+        EulerDiscreteScheduler,
+        UniPCMultistepScheduler,
+    )
+
+    key = (scheduler_name or "euler_a").strip().lower()
+    cfg = dict(base_cfg)
+    builders = {
+        "euler_a": lambda: EulerAncestralDiscreteScheduler.from_config(cfg),
+        "euler": lambda: EulerDiscreteScheduler.from_config(cfg),
+        "dpmpp_2m_karras": lambda: DPMSolverMultistepScheduler.from_config(
+            cfg, use_karras_sigmas=True, algorithm_type="dpmsolver++"
+        ),
+        "dpmpp_2m_sde_karras": lambda: DPMSolverMultistepScheduler.from_config(
+            cfg, use_karras_sigmas=True, algorithm_type="sde-dpmsolver++"
+        ),
+        "unipc": lambda: UniPCMultistepScheduler.from_config(cfg),
+    }
+    builder = builders.get(key, builders["euler_a"])
+    pipe.scheduler = builder()
+
+
+def _make_step_callback(req_id: str, total_steps: int, preview_fn, stage_message: str = ""):
+    def on_step_end(_pipe_inst, step_index, _timestep, callback_kwargs):
+        step_curr = step_index + 1
+        pct = min(100, int((step_curr / max(1, total_steps)) * 100))
+        msg = {
+            "status": "progress",
+            "id": req_id,
+            "step": step_curr,
+            "total_steps": total_steps,
+            "percentage": pct,
+        }
+        if stage_message:
+            msg["stage_message"] = stage_message
+        if step_curr % 2 == 0 or step_curr == 1 or step_curr == total_steps:
+            latents_val = callback_kwargs.get("latents")
+            if latents_val is not None:
+                preview_b64 = preview_fn(latents_val)
+                if preview_b64:
+                    msg["preview"] = preview_b64
+        emit_json(msg)
+        return callback_kwargs
+
+    return on_step_end
+
+
+def _run_hires_pass(pipe, base_image, req: dict, prompt_kwargs: dict, ip_kwargs: dict, preview_fn, generator, req_id: str):
+    from diffusers import StableDiffusionXLImg2ImgPipeline
+    from PIL import Image
+
+    scale = max(1.1, min(2.0, float(req.get("hires_scale") or 1.5)))
+    denoise = max(0.15, min(0.75, float(req.get("hires_denoise") or 0.40)))
+    base_steps = int(req.get("steps", 20))
+    hires_steps = int(req.get("hires_steps") or max(10, int(base_steps * 0.6)))
+    cfg_scale = float(req.get("cfg_scale", 6.0))
+
+    target_w = max(64, (int(base_image.width * scale) // 8) * 8)
+    target_h = max(64, (int(base_image.height * scale) // 8) * 8)
+    upscaled = base_image.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    img2img = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe)
+    effective_steps = max(1, int(hires_steps * denoise))
+    cb = _make_step_callback(req_id, effective_steps, preview_fn, f"Hires.fix {target_w}x{target_h}...")
+    refined = img2img(
+        image=upscaled,
+        **prompt_kwargs,
+        strength=denoise,
+        num_inference_steps=hires_steps,
+        guidance_scale=cfg_scale,
+        generator=generator,
+        callback_on_step_end=cb,
+        callback_on_step_end_tensor_inputs=["latents"],
+        **ip_kwargs,
+    )
+    return refined.images[0], target_w, target_h
+
+
+class LoraController:
+    """Caches the active LoRA adapter on the pipeline to avoid redundant reloads."""
+
+    def __init__(self) -> None:
+        self.active_path: str | None = None
+        self.adapter_name = "active_lora"
+
+    def apply(self, pipe, lora_path: str, lora_weight: float, req_id: str) -> None:
+        clean_path = (lora_path or "").strip()
+        if not clean_path:
+            if self.active_path is not None:
+                pipe.unload_lora_weights()
+                self.active_path = None
+            return
+
+        weight = max(0.1, min(1.5, float(lora_weight or 0.7)))
+        if clean_path == self.active_path:
+            pipe.set_adapters([self.adapter_name], adapter_weights=[weight])
+            return
+
+        if self.active_path is not None:
+            pipe.unload_lora_weights()
+            self.active_path = None
+
+        emit_json({
+            "status": "progress",
+            "id": req_id,
+            "step": 0,
+            "total_steps": 1,
+            "percentage": 0,
+            "stage_message": f"Loading LoRA {os.path.basename(clean_path)} ({weight:.2f})...",
+        })
+        try:
+            pipe.load_lora_weights(
+                os.path.dirname(clean_path),
+                weight_name=os.path.basename(clean_path),
+                adapter_name=self.adapter_name,
+            )
+            pipe.set_adapters([self.adapter_name], adapter_weights=[weight])
+            self.active_path = clean_path
+        except Exception:
+            try:
+                pipe.unload_lora_weights()
+            except Exception:
+                pass
+            self.active_path = None
+            raise
+
+
+def run_generation_job(
+    pipe,
+    ip_ctrl: IPAdapterController,
+    lora_ctrl: LoraController,
+    detailer,
+    preview_fn,
+    base_scheduler_cfg: dict,
+    req: dict,
+    target_device: str,
+) -> None:
     import torch
 
     req_id = req.get("id", "job_unknown")
@@ -439,33 +596,19 @@ def run_generation_job(pipe, ip_ctrl: IPAdapterController, preview_fn, req: dict
     t0 = time.time()
 
     try:
+        _apply_scheduler(pipe, req.get("scheduler", "euler_a"), base_scheduler_cfg)
+        lora_ctrl.apply(pipe, req.get("lora_path", ""), float(req.get("lora_weight") or 0.7), req_id)
         actual_seed = seed if seed >= 0 else torch.randint(0, 2**32 - 1, (1,)).item()
         generator = torch.Generator(device="cpu").manual_seed(actual_seed)
         ip_kwargs = ip_ctrl.build_conditioning(req, req_id, steps)
+        from prompt_encoder import encode_sdxl_prompts
+        prompt_kwargs = encode_sdxl_prompts(pipe, prompt, negative_prompt)
 
-        def on_step_end(_pipe_inst, step_index, _timestep, callback_kwargs):
-            step_curr = step_index + 1
-            pct = int((step_curr / steps) * 100)
-            msg = {
-                "status": "progress",
-                "id": req_id,
-                "step": step_curr,
-                "total_steps": steps,
-                "percentage": pct,
-            }
-            if step_curr % 2 == 0 or step_curr == 1 or step_curr == steps:
-                latents_val = callback_kwargs.get("latents")
-                if latents_val is not None:
-                    preview_b64 = preview_fn(latents_val)
-                    if preview_b64:
-                        msg["preview"] = preview_b64
-            emit_json(msg)
-            return callback_kwargs
+        on_step_end = _make_step_callback(req_id, steps, preview_fn)
 
         with torch.inference_mode():
             result = pipe(
-                prompt=prompt,
-                negative_prompt=negative_prompt,
+                **prompt_kwargs,
                 num_inference_steps=steps,
                 guidance_scale=cfg_scale,
                 width=width,
@@ -475,7 +618,31 @@ def run_generation_job(pipe, ip_ctrl: IPAdapterController, preview_fn, req: dict
                 callback_on_step_end_tensor_inputs=["latents"],
                 **ip_kwargs,
             )
-            result.images[0].save(output_path, quality=95)
+            final_img = result.images[0]
+            out_w, out_h = width, height
+            if bool(req.get("hires_enabled", False)):
+                final_img, out_w, out_h = _run_hires_pass(
+                    pipe, final_img, req, prompt_kwargs, ip_kwargs, preview_fn, generator, req_id
+                )
+            if bool(req.get("detailer_enabled", False)):
+                final_img = detailer.refine_image(
+                    pipe,
+                    final_img,
+                    prompt_kwargs,
+                    ip_kwargs,
+                    generator,
+                    req,
+                    emit_stage=lambda msg: emit_json({
+                        "status": "progress",
+                        "id": req_id,
+                        "step": steps,
+                        "total_steps": steps,
+                        "percentage": 95,
+                        "stage_message": msg,
+                    }),
+                    ip_ctrl=ip_ctrl,
+                )
+            final_img.save(output_path, quality=95)
 
         elapsed = time.time() - t0
         flush_device_cache(target_device)
@@ -486,8 +653,8 @@ def run_generation_job(pipe, ip_ctrl: IPAdapterController, preview_fn, req: dict
             "output_path": output_path,
             "elapsed_seconds": round(elapsed, 2),
             "seed": actual_seed,
-            "width": width,
-            "height": height,
+            "width": out_w,
+            "height": out_h,
         })
     except Exception as exc:
         flush_device_cache(target_device)
@@ -518,7 +685,11 @@ def main() -> None:
 
     try:
         pipe = load_sdxl_pipeline(args.model, target_device, dtype)
+        base_scheduler_cfg = dict(pipe.scheduler.config)
         ip_ctrl = IPAdapterController(pipe)
+        lora_ctrl = LoraController()
+        from detailer import RegionDetailer
+        detailer = RegionDetailer()
         preview_fn = build_latent_previewer()
         emit_json({
             "status": "ready",
@@ -547,6 +718,8 @@ def main() -> None:
             emit_json({"status": "exiting"})
             break
         if cmd == "unload":
+            del detailer
+            del lora_ctrl
             del ip_ctrl
             del pipe
             flush_device_cache(target_device)
@@ -556,7 +729,7 @@ def main() -> None:
             emit_json({"status": "pong", "device": target_device})
             continue
 
-        run_generation_job(pipe, ip_ctrl, preview_fn, req, target_device)
+        run_generation_job(pipe, ip_ctrl, lora_ctrl, detailer, preview_fn, base_scheduler_cfg, req, target_device)
 
 
 if __name__ == "__main__":

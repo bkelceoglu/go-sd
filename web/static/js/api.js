@@ -18,6 +18,12 @@ export async function fetchNegativePresets() {
   return res.json();
 }
 
+export async function fetchLoras() {
+  const res = await fetch('/api/loras');
+  if (!res.ok) throw new Error('Failed to fetch LoRA models');
+  return res.json();
+}
+
 export async function fetchGallery() {
   const res = await fetch('/api/gallery');
   if (!res.ok) throw new Error('Failed to fetch gallery');

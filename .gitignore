@@ -38,6 +38,8 @@ models/Stable-diffusion/*
 !models/IP-Adapter/
 models/IP-Adapter/*
 !models/IP-Adapter/.gitkeep
+!models/Lora/
+models/Lora/*.safetensors
 
 # Environment & Secrets
 .env

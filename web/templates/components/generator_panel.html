@@ -121,6 +121,7 @@
           rows="2"
           placeholder="Unwanted elements (blurry, watermark, text...)"
         ></textarea>
+        <div id="presetNegativePreview" class="preset-preview-text"></div>
       </div>
     </details>
 
@@ -167,6 +168,17 @@
 
     <!-- Fine Tuning Sliders -->
     <div class="sliders-section">
+      <div class="form-group">
+        <label for="schedulerSelect">Sampler / Scheduler</label>
+        <select id="schedulerSelect" name="scheduler">
+          <option value="euler_a" selected>Euler a (Balanced)</option>
+          <option value="dpmpp_2m_karras">DPM++ 2M Karras (Sharp / Photo)</option>
+          <option value="dpmpp_2m_sde_karras">DPM++ 2M SDE Karras (Skin Texture)</option>
+          <option value="euler">Euler (Deterministic)</option>
+          <option value="unipc">UniPC (Fast)</option>
+        </select>
+      </div>
+
       <div class="slider-row">
         <div class="slider-label">
           <span>Inference Steps</span>
@@ -183,6 +195,78 @@
         <input type="range" id="cfgInput" name="cfg_scale" min="3.0" max="12.0" value="6.0" step="0.5">
       </div>
     </div>
+
+    <!-- Hires.fix 2nd Pass -->
+    <details class="accordion-group">
+      <summary>Hires.fix (2nd Pass Refine) <span class="badge">Detail</span></summary>
+      <div class="accordion-content">
+        <label class="checkbox-row">
+          <input type="checkbox" id="hiresEnabledInput" name="hires_enabled">
+          <span>Enable Hires.fix Upscale</span>
+        </label>
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Upscale Factor</span>
+            <span id="hiresScaleVal">1.50x</span>
+          </div>
+          <input type="range" id="hiresScaleInput" name="hires_scale" min="1.10" max="2.00" value="1.50" step="0.05">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Denoising Strength</span>
+            <span id="hiresDenoiseVal">0.40</span>
+          </div>
+          <input type="range" id="hiresDenoiseInput" name="hires_denoise" min="0.15" max="0.75" value="0.40" step="0.05">
+        </div>
+      </div>
+    </details>
+
+    <!-- LoRA Adapter -->
+    <details class="accordion-group">
+      <summary>LoRA Adapter <span class="badge">Auto</span></summary>
+      <div class="accordion-content">
+        <div class="form-group">
+          <label for="loraSelect">LoRA Selection</label>
+          <select id="loraSelect" name="lora_id">
+            <option value="auto" selected>Auto (Smart Match)</option>
+            <option value="none">None (Disabled)</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>LoRA Weight</span>
+            <span id="loraWeightVal">0.70</span>
+          </div>
+          <input type="range" id="loraWeightInput" name="lora_weight" min="0.10" max="1.50" value="0.70" step="0.05">
+        </div>
+      </div>
+    </details>
+
+    <!-- ADetailer Region Refine -->
+    <details class="accordion-group">
+      <summary>ADetailer (Region Refine) <span class="badge">NudeNet</span></summary>
+      <div class="accordion-content">
+        <label class="checkbox-row">
+          <input type="checkbox" id="detailerEnabledInput" name="detailer_enabled">
+          <span>Enable Region Inpaint Refine</span>
+        </label>
+        <div class="form-group">
+          <label for="detailerModeSelect">Target Regions</label>
+          <select id="detailerModeSelect" name="detailer_mode">
+            <option value="auto" selected>Faces + Anatomy (Auto)</option>
+            <option value="faces">Faces Only</option>
+            <option value="anatomy">Anatomy Only</option>
+          </select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Refine Strength</span>
+            <span id="detailerDenoiseVal">0.35</span>
+          </div>
+          <input type="range" id="detailerDenoiseInput" name="detailer_denoise" min="0.15" max="0.65" value="0.35" step="0.05">
+        </div>
+      </div>
+    </details>
 
     <!-- Action Button -->
     <button type="submit" id="generateBtn" class="btn-primary">

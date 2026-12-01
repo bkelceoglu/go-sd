@@ -6,24 +6,29 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 
 ---
 
-## Why GO-SD?
+## Features & Architecture
 
-- **Instant Startup:** The Go server boots in milliseconds (`<10 MB` RAM) and stays in standby until you load a checkpoint.
-- **Full VRAM Reclamation:** Click **Unload** in the UI to completely shut down the Python worker and free 100% of your GPU memory.
-- **Multi-Backend Support:**
-  - **Intel Arc GPUs (`xpu`)** via IPEX (`bfloat16`)
-  - **OpenVINO GenAI** for Intel CPUs/GPUs
-  - **NVIDIA GPUs (`cuda`)** & **CPU**
-- **Built-in Model Manager:** Search HuggingFace and download `.safetensors` checkpoints directly from the Web UI.
-- **Live Progress & Gallery:** Real-time step-by-step generation progress, style presets, lightbox viewer, and ZIP/CSV export bundles.
+- **Instant Startup & 100% VRAM Reclamation:** The Go server boots in milliseconds (`<10 MB` RAM) in standby mode; clicking **Unload** shuts down the Python worker completely to reclaim 100% of GPU memory.
+- **Multi-Backend Inference:**
+  - **Intel Arc GPUs (`xpu`)** via PyTorch XPU (`bfloat16` UNet/VAE with `float32`-stabilized conditioning)
+  - **Intel OpenVINO GenAI** for native XMX / IR acceleration
+  - **NVIDIA GPUs (`cuda`)** and **CPU**
+- **SDXL Long-Prompt & Weight Encoding:** Supports arbitrary-length prompts (`>77` tokens via 75-token CLIP-L + CLIP-G chunking), A1111/SD.Next attention weighting (`(term:1.3)`, `(term)`, `[term]`), and `BREAK` boundaries.
+- **Sampler / Scheduler Selection:** Switch per job between `Euler a`, `DPM++ 2M Karras`, `DPM++ 2M SDE Karras`, `Euler`, and `UniPC`.
+- **2nd-Pass Hires.fix:** Optional LANCZOS upscale (`1.1x–2.0x`) + SDXL Img2Img refine pass sharing active model weights in VRAM.
+- **LoRA Adapters (`Auto` & Manual):** Discovers `.safetensors` LoRAs in `models/Lora/`, supports **Auto (Smart Match)** via `models/Lora/catalog.json` (plus filename-keyword fallback) and manual weight scaling (`0.10–1.50`), with in-memory adapter caching.
+- **ADetailer Region Refine (Optional):** Lazy-loaded NudeNet object detection + feathered SDXL inpaint refinement pass (`Faces + Anatomy`, `Faces Only`, or `Anatomy Only`).
+- **Dual IP-Adapter Plus:** Optional Style Reference and Subject/Face Identity image conditioning with automatic temporary file staging and cleanup.
+- **Extensible Presets:** Hot-reloaded style presets (`styles/`) and negative prompt presets (`negatives/`) with Append / Replace UI controls.
+- **Built-in Model Manager & Gallery:** Search HuggingFace Hub and download Checkpoints, LoRAs (`models/Lora/`), or OpenVINO IR packages directly from the UI; browse date-organized outputs, lightbox viewer, and ZIP/CSV export bundles.
 
 ---
 
 ## Requirements
 
-- **Go 1.27+** (if building from source)
-- **Python 3.10+** with PyTorch (`torch`, `diffusers`, `transformers`, `accelerate`) — or Intel IPEX / `openvino-genai`
-- At least one Stable Diffusion / SDXL model (`.safetensors` in `models/Stable-diffusion/` or OpenVINO IR in `models/OpenVINO/`)
+- **Go 1.27+** (when building from source)
+- **Python 3.11+** with dependencies defined in [`pyproject.toml`](pyproject.toml) (`torch`, `diffusers`, `transformers`, `accelerate`, `peft`, `nudenet`, or `openvino-genai`)
+- At least one Stable Diffusion / SDXL model (`.safetensors` in `models/Stable-diffusion/` or OpenVINO IR directory in `models/OpenVINO/`)
 
 ---
 
@@ -45,14 +50,12 @@ make setup-cpu       # CPU-only
 make build
 ```
 
-*(Tip: Install [`uv`](https://docs.astral.sh/uv/) for 10x faster `.venv` creation; `make setup-*` automatically falls back to standard `python3 -m venv` + `pip` if `uv` is not installed.)*
+*(Tip: Install [`uv`](https://docs.astral.sh/uv/) for faster `.venv` creation; `make setup-*` automatically falls back to `python3 -m venv` + `pip` if `uv` is not installed.)*
 
-### 2. Add a Model
-Drop your `.safetensors` file into:
-```text
-models/Stable-diffusion/
-```
-*(Or skip this step and download one inside the Web UI via **Model Manager**.)*
+### 2. Add Models & Optional LoRAs
+- Place SDXL checkpoints (`.safetensors`) in `models/Stable-diffusion/` (or OpenVINO IR folders in `models/OpenVINO/`).
+- Place SDXL LoRAs (`.safetensors`) in [`models/Lora/`](models/Lora/README.md).
+- *(Alternatively, skip manual downloads and use the built-in **HuggingFace Hub** tab inside Model Manager to download Checkpoints, LoRAs, or OpenVINO packages.)*
 
 ### 3. Run
 ```bash
@@ -69,9 +72,13 @@ Then open **http://localhost:8080** in your browser and click **Load Model**.
 
 ---
 
-## Options & Configuration
+## Options, Configuration & Directories
 
-All runtime limits, paths, HuggingFace Hub settings, and export templates live in [`config/settings.json`](config/settings.json), while prompt style presets live as user-editable `.json` / `.ini` files in [`styles/`](styles/README.md) (hot-reloaded without restarting the server).
+Runtime settings, limits, HuggingFace Hub options, and export templates live in [`config/settings.json`](config/settings.json):
+
+- [`styles/`](styles/README.md) — Hot-reloaded positive/negative style presets (`.json` / `.ini`)
+- [`negatives/`](negatives/README.md) — Modular negative prompt presets (`.json` / `.ini`)
+- [`models/Lora/`](models/Lora/README.md) — LoRA weights and auto-match catalog (`models/Lora/catalog.json`, auto-updated for Hub downloads without overwriting curated rules)
 
 | Flag | Default | Description |
 |---|---|---|
@@ -91,7 +98,17 @@ All runtime limits, paths, HuggingFace Hub settings, and export templates live i
 Browser (Web UI) ──HTTP/SSE──▶ Go Server (cmd + studio) ──stdin/stdout JSON──▶ Python Worker (engine/worker.py)
 ```
 
-Go handles the web UI, model downloads, gallery, and ZIP exports; Python runs only when a model is loaded for inference.
+Go handles the web UI, preset/LoRA resolution, HuggingFace downloads, reference staging/cleanup, gallery, and ZIP exports; Python runs only when a model is actively loaded for inference.
+
+---
+
+## Disclaimer & Responsible Use
+
+GO-SD is an open-source, **100% local** software tool provided strictly **"AS IS"** without warranty of any kind. The developer does **not** host, distribute, or curate third-party AI checkpoints/LoRAs, does not operate any remote inference servers, and has no access to or visibility into user prompts, reference images, or generated outputs.
+
+- **Reference Photos, Portraits & Human Faces:** Before uploading or conditioning generation on any photograph, portrait, face, likeness, or third-party artwork (including via Style or Subject/Face IP-Adapter inputs), **you are solely responsible** for obtaining all legally required rights, permissions, licenses, and explicit consent from all depicted individuals and rights holders.
+- **No Developer Liability:** **The author and contributors bear zero legal, financial, ethical, or civil/criminal responsibility or liability** for any content generated, modified, exported, or distributed using this software, nor for any misuse — including non-consensual imagery (deepfakes or intimate imagery), defamation, privacy violations, copyright/trademark/publicity-right infringement, or unlawful material.
+- **Compliance & Model Licenses:** You are solely responsible for ensuring that your inputs, outputs, and downloaded third-party checkpoints, LoRAs, and detectors comply with all applicable local/national laws and each model's own license terms.
 
 ---
 

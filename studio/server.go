@@ -39,6 +39,7 @@ type Server struct {
 	downloader   *HFDownloader
 	styles       *StyleStore
 	negatives    *NegativeStore
+	loras        *LoraStore
 	serverCfg    config.Server
 	pathsCfg     config.Paths
 	ipAdapterCfg config.IPAdapter
@@ -57,6 +58,7 @@ func NewServer(deps ServerDeps) (*Server, error) {
 		downloader:   deps.Downloader,
 		styles:       deps.Styles,
 		negatives:    deps.Negatives,
+		loras:        deps.Loras,
 		serverCfg:    deps.ServerCfg,
 		pathsCfg:     deps.PathsCfg,
 		ipAdapterCfg: deps.IPAdapterCfg,
@@ -93,6 +95,7 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model/unload", s.handleModelUnload)
 	mux.HandleFunc("GET /api/presets", s.handlePresets)
 	mux.HandleFunc("GET /api/negatives", s.handleNegatives)
+	mux.HandleFunc("GET /api/loras", s.handleLoras)
 	mux.HandleFunc("GET /api/gallery", s.handleGallery)
 	mux.HandleFunc("POST /api/gallery/delete", s.handleGalleryDelete)
 	mux.HandleFunc("DELETE /api/gallery", s.handleGalleryDelete)
@@ -288,6 +291,16 @@ func (s *Server) handleNegatives(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, presets)
 }
 
+func (s *Server) handleLoras(w http.ResponseWriter, _ *http.Request) {
+	loras, err := s.loras.List()
+	if err != nil {
+		log.Printf("[STUDIO ERROR] Listing LoRA models failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to list LoRA models")
+		return
+	}
+	writeJSON(w, http.StatusOK, loras)
+}
+
 func (s *Server) handleGallery(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.scanAllGalleryImages())
 }
@@ -388,7 +401,7 @@ func (s *Server) generateBatchItem(ctx context.Context, spec batchRunSpec) (*Gen
 	seed := s.resolveSeed(spec.req.Seed, spec.index)
 	baseName := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, spec.index+1)
 
-	jobReq := s.buildJobRequest(spec, finalPos, finalNeg, seed, filepath.Join(spec.targetDir, baseName))
+	jobReq := s.buildJobRequest(spec, finalPos, finalNeg, expandedPrompt, hasStyleRef, seed, filepath.Join(spec.targetDir, baseName))
 	res, err := s.manager.GenerateWithProgress(ctx, jobReq, func(prog engine.JobProgress) {
 		spec.sendEvent(map[string]any{
 			"status":        prog.Status,
@@ -434,8 +447,16 @@ func (s *Server) resolveSeed(requested int64, batchIndex int) int64 {
 	return requested + int64(batchIndex)
 }
 
-func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg string, seed int64, outPath string) engine.JobRequest {
+func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg, expandedPrompt string, hasStyleRef bool, seed int64, outPath string) engine.JobRequest {
 	req := spec.req
+	effectivePresetID := req.PresetID
+	if hasStyleRef {
+		effectivePresetID = ""
+	}
+	loraPath, loraWeight, triggerWords := s.loras.Resolve(req.LoraID, effectivePresetID, expandedPrompt, req.LoraWeight)
+	if triggerWords != "" && !strings.Contains(strings.ToLower(pos), strings.ToLower(triggerWords)) {
+		pos = fmt.Sprintf("%s, %s", pos, triggerWords)
+	}
 	return engine.JobRequest{
 		ID:               fmt.Sprintf("job_%d", time.Now().UnixNano()),
 		Prompt:           pos,
@@ -445,6 +466,16 @@ func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg string, seed int64,
 		Steps:            cmp.Or(req.Steps, 20),
 		CFGScale:         cmp.Or(req.CFGScale, 6.0),
 		Seed:             seed,
+		Scheduler:        req.Scheduler,
+		HiresEnabled:     req.HiresEnabled,
+		HiresScale:       req.HiresScale,
+		HiresDenoise:     req.HiresDenoise,
+		HiresSteps:       req.HiresSteps,
+		LoraPath:         loraPath,
+		LoraWeight:       loraWeight,
+		DetailerEnabled:  req.DetailerEnabled,
+		DetailerMode:     req.DetailerMode,
+		DetailerDenoise:  req.DetailerDenoise,
 		OutputPath:       outPath,
 		StyleImagePath:   spec.refs.stylePath,
 		StyleStrength:    cmp.Or(req.StyleStrength, s.ipAdapterCfg.DefaultStyleStrength, 0.9),
@@ -468,9 +499,9 @@ func buildGeneratedImage(res *engine.JobResult, relSlash, dateFolder, prompt str
 		URL:            "/output/" + relSlash,
 		Prompt:         prompt,
 		NegativePrompt: req.NegativePrompt,
-		Seed:           req.Seed,
-		Width:          req.Width,
-		Height:         req.Height,
+		Seed:           cmp.Or(res.Seed, req.Seed),
+		Width:          cmp.Or(res.Width, req.Width),
+		Height:         cmp.Or(res.Height, req.Height),
 		Steps:          req.Steps,
 		CFGScale:       req.CFGScale,
 		ElapsedSeconds: res.ElapsedSeconds,
@@ -528,7 +559,7 @@ func (s *Server) handleHFDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	engineType := cmp.Or(req.Engine, s.manager.ActiveEngine())
 	if engineType != engine.EngineOpenVINO && !strings.HasSuffix(strings.ToLower(req.Filename), ".safetensors") {
-		writeError(w, http.StatusBadRequest, "only .safetensors files can be downloaded for IPEX engine")
+		writeError(w, http.StatusBadRequest, "only .safetensors files can be downloaded for IPEX/LoRA")
 		return
 	}
 	task, err := s.downloader.StartDownload(req.RepoID, req.Filename, engineType)

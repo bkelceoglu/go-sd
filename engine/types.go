@@ -6,6 +6,7 @@ import "time"
 const (
 	EngineIPEX     = "ipex"
 	EngineOpenVINO = "openvino"
+	EngineLora     = "lora"
 )
 
 // JobRequest represents a generation or control command sent to the worker.
@@ -18,6 +19,16 @@ type JobRequest struct {
 	Steps            int     `json:"steps,omitzero"`
 	CFGScale         float64 `json:"cfg_scale,omitzero"`
 	Seed             int64   `json:"seed,omitzero"`
+	Scheduler        string  `json:"scheduler,omitempty"`
+	HiresEnabled     bool    `json:"hires_enabled,omitempty"`
+	HiresScale       float64 `json:"hires_scale,omitzero"`
+	HiresDenoise     float64 `json:"hires_denoise,omitzero"`
+	HiresSteps       int     `json:"hires_steps,omitzero"`
+	LoraPath         string  `json:"lora_path,omitempty"`
+	LoraWeight       float64 `json:"lora_weight,omitzero"`
+	DetailerEnabled  bool    `json:"detailer_enabled,omitempty"`
+	DetailerMode     string  `json:"detailer_mode,omitempty"`
+	DetailerDenoise  float64 `json:"detailer_denoise,omitzero"`
 	OutputPath       string  `json:"output_path,omitempty"`
 	StyleImagePath   string  `json:"style_image_path,omitempty"`
 	StyleStrength    float64 `json:"style_strength,omitzero"`

@@ -29,6 +29,7 @@ type ServerDeps struct {
 	Downloader   *HFDownloader
 	Styles       *StyleStore
 	Negatives    *NegativeStore
+	Loras        *LoraStore
 	ServerCfg    config.Server
 	PathsCfg     config.Paths
 	IPAdapterCfg config.IPAdapter
@@ -45,6 +46,16 @@ type GenerationRequest struct {
 	CFGScale         float64 `json:"cfg_scale"`
 	Seed             int64   `json:"seed"`
 	BatchCount       int     `json:"batch_count"`
+	Scheduler        string  `json:"scheduler,omitempty"`
+	HiresEnabled     bool    `json:"hires_enabled,omitempty"`
+	HiresScale       float64 `json:"hires_scale,omitzero"`
+	HiresDenoise     float64 `json:"hires_denoise,omitzero"`
+	HiresSteps       int     `json:"hires_steps,omitzero"`
+	LoraID           string  `json:"lora_id,omitempty"`
+	LoraWeight       float64 `json:"lora_weight,omitzero"`
+	DetailerEnabled  bool    `json:"detailer_enabled,omitempty"`
+	DetailerMode     string  `json:"detailer_mode,omitempty"`
+	DetailerDenoise  float64 `json:"detailer_denoise,omitzero"`
 	StyleImageData   string  `json:"style_image_data,omitempty"`
 	StyleStrength    float64 `json:"style_strength,omitzero"`
 	SubjectImageData string  `json:"subject_image_data,omitempty"`

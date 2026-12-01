@@ -26,6 +26,7 @@ func TestServer_PresetsStatusAndDateFolderGallery(t *testing.T) {
 	verifyIndexTabs(t, ts.URL+"/")
 	verifyPresetsEndpoint(t, ts.URL+"/api/presets")
 	verifyNegativesEndpoint(t, ts.URL+"/api/negatives")
+	verifyLorasEndpoint(t, ts.URL+"/api/loras")
 	verifyStatusEndpoint(t, ts.URL+"/api/status")
 	verifyDateFolderLifecycle(t, ts.URL, outDir)
 }
@@ -44,6 +45,10 @@ func setupTestStudioServer(t *testing.T) (*httptest.Server, string) {
 	cfg.Export.LicenseTemplatePath = filepath.Join(rootDir, cfg.Export.LicenseTemplatePath)
 
 	outDir := t.TempDir()
+	loraDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(loraDir, "sample_test_lora.safetensors"), []byte("lora"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	paths := config.Paths{
 		StylesDir:        filepath.Join(rootDir, "styles"),
 		NegativesDir:     filepath.Join(rootDir, "negatives"),
@@ -52,6 +57,7 @@ func setupTestStudioServer(t *testing.T) (*httptest.Server, string) {
 		DateFolderLayout: "02.01.2006",
 		SafetensorsDir:   t.TempDir(),
 		OpenVINODir:      t.TempDir(),
+		LoraDir:          loraDir,
 	}
 	mgr := engine.New(engine.Config{
 		SafetensorsDir: paths.SafetensorsDir,
@@ -61,9 +67,10 @@ func setupTestStudioServer(t *testing.T) (*httptest.Server, string) {
 	srv, err := studio.NewServer(studio.ServerDeps{
 		Manager:    mgr,
 		Exporter:   studio.NewExporter(paths.OutputDir, cfg.Export),
-		Downloader: studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, cfg.HuggingFace),
+		Downloader: studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, paths.LoraDir, cfg.HuggingFace),
 		Styles:     studio.NewStyleStore(paths.StylesDir),
 		Negatives:  studio.NewNegativeStore(paths.NegativesDir),
+		Loras:      studio.NewLoraStore(paths.LoraDir),
 		ServerCfg:  cfg.Server,
 		PathsCfg:   paths,
 	})
@@ -119,6 +126,25 @@ func verifyNegativesEndpoint(t *testing.T, url string) {
 	}
 	if len(presets) < 6 {
 		t.Fatalf("expected at least 6 externalized negative presets, got %d", len(presets))
+	}
+}
+
+func verifyLorasEndpoint(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET /api/loras failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/loras status = %d, want 200", resp.StatusCode)
+	}
+	var loras []studio.LoraEntry
+	if err := json.NewDecoder(resp.Body).Decode(&loras); err != nil {
+		t.Fatalf("decoding loras failed: %v", err)
+	}
+	if len(loras) != 1 || loras[0].Filename != "sample_test_lora.safetensors" {
+		t.Fatalf("unexpected loras payload: %+v", loras)
 	}
 }
 

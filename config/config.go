@@ -40,6 +40,7 @@ type Paths struct {
 	SafetensorsDir   string `json:"safetensors_dir"`
 	OpenVINODir      string `json:"openvino_dir"`
 	IPAdapterDir     string `json:"ip_adapter_dir"`
+	LoraDir          string `json:"lora_dir"`
 	WorkerScript     string `json:"worker_script"`
 	OpenVINOWorker   string `json:"openvino_worker"`
 }
@@ -163,6 +164,7 @@ func defaultPaths() Paths {
 		SafetensorsDir:   filepath.Join("models", "Stable-diffusion"),
 		OpenVINODir:      filepath.Join("models", "OpenVINO"),
 		IPAdapterDir:     filepath.Join("models", "IP-Adapter"),
+		LoraDir:          filepath.Join("models", "Lora"),
 		WorkerScript:     filepath.Join("engine", "worker.py"),
 		OpenVINOWorker:   filepath.Join("engine", "openvino_worker.py"),
 	}
@@ -244,6 +246,7 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Paths.SafetensorsDir = cmp.Or(cfg.Paths.SafetensorsDir, def.Paths.SafetensorsDir)
 	cfg.Paths.OpenVINODir = cmp.Or(cfg.Paths.OpenVINODir, def.Paths.OpenVINODir)
 	cfg.Paths.IPAdapterDir = cmp.Or(cfg.Paths.IPAdapterDir, def.Paths.IPAdapterDir)
+	cfg.Paths.LoraDir = cmp.Or(cfg.Paths.LoraDir, def.Paths.LoraDir)
 	cfg.IPAdapter.RepoID = cmp.Or(cfg.IPAdapter.RepoID, def.IPAdapter.RepoID)
 	cfg.IPAdapter.Subfolder = cmp.Or(cfg.IPAdapter.Subfolder, def.IPAdapter.Subfolder)
 	cfg.IPAdapter.WeightName = cmp.Or(cfg.IPAdapter.WeightName, def.IPAdapter.WeightName)

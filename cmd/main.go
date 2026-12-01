@@ -99,6 +99,7 @@ func resolveAllPaths(rootDir string, s *config.Settings) {
 	s.Paths.SafetensorsDir = config.ResolvePath(rootDir, s.Paths.SafetensorsDir)
 	s.Paths.OpenVINODir = config.ResolvePath(rootDir, s.Paths.OpenVINODir)
 	s.Paths.IPAdapterDir = config.ResolvePath(rootDir, s.Paths.IPAdapterDir)
+	s.Paths.LoraDir = config.ResolvePath(rootDir, s.Paths.LoraDir)
 	s.Paths.WorkerScript = config.ResolvePath(rootDir, s.Paths.WorkerScript)
 	s.Paths.OpenVINOWorker = config.ResolvePath(rootDir, s.Paths.OpenVINOWorker)
 	s.Engine.DefaultModel = config.ResolvePath(rootDir, s.Engine.DefaultModel)
@@ -115,9 +116,10 @@ func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
 	srv, err := studio.NewServer(studio.ServerDeps{
 		Manager:      mgr,
 		Exporter:     studio.NewExporter(settings.Paths.OutputDir, settings.Export),
-		Downloader:   studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.HuggingFace),
+		Downloader:   studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.Paths.LoraDir, settings.HuggingFace),
 		Styles:       studio.NewStyleStore(settings.Paths.StylesDir),
 		Negatives:    studio.NewNegativeStore(settings.Paths.NegativesDir),
+		Loras:        studio.NewLoraStore(settings.Paths.LoraDir),
 		ServerCfg:    settings.Server,
 		PathsCfg:     settings.Paths,
 		IPAdapterCfg: settings.IPAdapter,

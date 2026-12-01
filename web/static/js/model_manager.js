@@ -9,11 +9,12 @@ import {
   fetchHFDownloadStatus,
   cancelHFDownload,
   fetchHFModelInfo
-} from './api.js?v=15';
-import { state } from './state.js?v=15';
+} from './api.js?v=16';
+import { state } from './state.js?v=16';
 
 let isBusy = false;
 let activeEngine = 'ipex'; // "ipex" | "openvino"
+let hfTarget = 'ipex'; // "ipex" | "lora" | "openvino"
 let activeTab = 'local';
 let selectedModelPath = '';
 let installedModelsCache = [];
@@ -28,10 +29,12 @@ let activeDownloadsMap = {};
 
 let toastCallback = null;
 let statusUpdateCallback = null;
+let loraDownloadedCallback = null;
 
-export function initModelManager(onStatusUpdated, showToastFn) {
+export function initModelManager(onStatusUpdated, showToastFn, onLoraDownloaded) {
   toastCallback = showToastFn;
   statusUpdateCallback = onStatusUpdated;
+  loraDownloadedCallback = onLoraDownloaded || null;
 
   // Direct Tab Button Click Handlers
   const tabBtnLocal = document.getElementById('tabBtnLocal');
@@ -77,6 +80,19 @@ export function initModelManager(onStatusUpdated, showToastFn) {
     engineSelect.addEventListener('change', () => {
       activeEngine = engineSelect.value || 'ipex';
       onEngineChanged();
+    });
+  }
+
+  const hfTargetSelect = document.getElementById('hfTargetSelect');
+  if (hfTargetSelect) {
+    hfTargetSelect.value = hfTarget;
+    hfTargetSelect.addEventListener('change', () => {
+      hfTarget = hfTargetSelect.value || 'ipex';
+      updateHFTargetHint();
+      renderCategoryChips();
+      hfQuery = '';
+      hfPage = 1;
+      loadHFModels();
     });
   }
 
@@ -200,11 +216,12 @@ function onEngineChanged() {
     selectLabel.textContent = activeEngine === "openvino" ? "Select OpenVINO Model" : "Select Checkpoint Model";
   }
 
-  const hintText = document.getElementById("hfStorageHintText");
-  if (hintText) {
-    const folder = activeEngine === "openvino" ? "models/OpenVINO/" : "models/Stable-diffusion/";
-    hintText.innerHTML = `📁 Target Folder: <code>${folder}</code>`;
+  if (hfTarget !== "lora") {
+    hfTarget = activeEngine;
+    const hfTargetSelect = document.getElementById("hfTargetSelect");
+    if (hfTargetSelect) hfTargetSelect.value = hfTarget;
   }
+  updateHFTargetHint();
 
   selectedModelPath = "";
   refreshModelsList();
@@ -221,11 +238,30 @@ function onEngineChanged() {
   }
 }
 
+function updateHFTargetHint() {
+  const hintText = document.getElementById("hfStorageHintText");
+  if (!hintText) return;
+  const folderMap = {
+    openvino: "models/OpenVINO/",
+    lora: "models/Lora/",
+    ipex: "models/Stable-diffusion/",
+  };
+  const folder = folderMap[hfTarget] || "models/Stable-diffusion/";
+  hintText.innerHTML = `📁 Target Folder: <code>${folder}</code>`;
+}
+
 function renderCategoryChips() {
   const container = document.getElementById("hfFilterChips");
   if (!container) return;
 
-  if (activeEngine === "openvino") {
+  if (hfTarget === "lora") {
+    container.innerHTML = `
+      <button type="button" class="chip active" data-query="">⚡ Popular SDXL LoRA</button>
+      <button type="button" class="chip" data-query="sdxl detail lora">✨ Detail / Skin</button>
+      <button type="button" class="chip" data-query="sdxl realistic lora">📸 Realism</button>
+      <button type="button" class="chip" data-query="sdxl anatomy lora">🧬 Anatomy</button>
+    `;
+  } else if (hfTarget === "openvino") {
     container.innerHTML = `
       <button type="button" class="chip active" data-query="">⚡ Latest</button>
       <button type="button" class="chip" data-query="xl-base">🖼️ SDXL FP16</button>
@@ -746,7 +782,7 @@ async function loadHFModels() {
   }
 
   try {
-    const data = await searchHFModels(hfQuery, hfPage, hfLimit, activeEngine);
+    const data = await searchHFModels(hfQuery, hfPage, hfLimit, hfTarget);
     hfTotalPages = data.total_pages || 1;
 
     if (pageIndicator) {
@@ -955,10 +991,11 @@ function renderProgressWidgetHtml(taskKey, filename, task) {
 async function handleStartHFDownload(repoID, filename) {
   const taskKey = `${repoID}/${filename}`;
   try {
-    const task = await downloadHFModel(repoID, filename, activeEngine);
+    const task = await downloadHFModel(repoID, filename, hfTarget);
     activeDownloadsMap[taskKey] = task;
 
-    const targetFolder = activeEngine === 'openvino' ? 'models/OpenVINO/' : 'models/Stable-diffusion/';
+    const folderMap = { openvino: 'models/OpenVINO/', lora: 'models/Lora/', ipex: 'models/Stable-diffusion/' };
+    const targetFolder = folderMap[hfTarget] || 'models/Stable-diffusion/';
     if (toastCallback) {
       toastCallback(`Download started: ${filename} saving to ${targetFolder}`, 'info', 5000);
     }
@@ -1039,6 +1076,9 @@ function startDownloadPolling() {
               toastCallback(`Download complete: ${t.filename} is now ready in Installed Models!`, 'success', 8000);
             }
             refreshModelsList();
+            if (t.engine === 'lora' && loraDownloadedCallback) {
+              loraDownloadedCallback();
+            }
           }
         } else if (t.status === 'error') {
           const rowEl = document.getElementById(`row_${domId}`);

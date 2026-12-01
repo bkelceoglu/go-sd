@@ -1,11 +1,11 @@
-import { fetchStatus, fetchPresets, fetchNegativePresets, fetchGallery, deleteGalleryImages } from './api.js?v=15';
-import { state, clearSelection } from './state.js?v=15';
-import { initGenerator, populatePresets, populateNegativePresets } from './generator.js?v=15';
-import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=15';
-import { initExporter, openExportModal } from './exporter.js?v=15';
-import { initLightbox, openLightbox } from './lightbox.js?v=15';
-import { initModelManager, updateModelUI, populateModelsDropdown } from './model_manager.js?v=15';
-import { initWorkspaceLayout } from './layout.js?v=15';
+import { fetchStatus, fetchPresets, fetchNegativePresets, fetchLoras, fetchGallery, deleteGalleryImages } from './api.js?v=16';
+import { state, clearSelection } from './state.js?v=16';
+import { initGenerator, populatePresets, populateNegativePresets, populateLoras } from './generator.js?v=16';
+import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=16';
+import { initExporter, openExportModal } from './exporter.js?v=16';
+import { initLightbox, openLightbox } from './lightbox.js?v=16';
+import { initModelManager, updateModelUI, populateModelsDropdown } from './model_manager.js?v=16';
+import { initWorkspaceLayout } from './layout.js?v=16';
 
 function bootStudio() {
   console.log('[GO-SD] Initializing studio components...');
@@ -47,9 +47,13 @@ function initUIComponents() {
     }
   };
 
-  initModelManager((updatedStatus) => {
-    state.status = updatedStatus;
-  }, showToast);
+  initModelManager(
+    (updatedStatus) => {
+      state.status = updatedStatus;
+    },
+    showToast,
+    () => fetchLoras().then(populateLoras).catch(() => {})
+  );
 
   initLightbox((filename) => handleImagesDeletion([filename]));
 
@@ -128,6 +132,9 @@ async function loadInitialData() {
 
     const negativePresets = await fetchNegativePresets();
     populateNegativePresets(negativePresets);
+
+    const loras = await fetchLoras();
+    populateLoras(loras);
 
     // Boot directly into clean Session Canvas (Gallery loads only when Gallery tab is selected)
     renderSession(state.sessionImages, (img) => openLightbox(img));

@@ -17,6 +17,7 @@
     "safetensors_dir": "models/Stable-diffusion",
     "openvino_dir": "models/OpenVINO",
     "ip_adapter_dir": "models/IP-Adapter",
+    "lora_dir": "models/Lora",
     "worker_script": "engine/worker.py",
     "openvino_worker": "engine/openvino_worker.py"
   },
