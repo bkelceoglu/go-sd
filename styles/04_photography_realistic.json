@@ -2,13 +2,13 @@
   {
     "id": "realistic_photo",
     "name": "Realistic Photography (RAW 35mm Film)",
-    "positive_suffix": "raw candid photo, natural lighting, soft rim lighting, authentic skin texture, natural skin pores, realistic body proportions, crisp focus, shallow depth of field, shot on 35mm f/1.4 lens, film grain, photorealistic",
+    "positive_suffix": "raw candid photo, natural lighting, soft lighting, authentic skin texture, natural skin pores, realistic body proportions, crisp focus, shallow depth of field, shot on 35mm f/1.4 lens, film grain, photorealistic",
     "negative_prompt": "(octane render, render, drawing, anime, bad photo, bad photography:1.3), (worst quality, low quality, blurry:1.2), (bad teeth, deformed teeth, deformed lips), (bad hands, bad fingers, deformed hands, mutated hands:1.4), (deformed, distorted, disfigured:1.3), extra limbs, fused limbs, bad anatomy, plastic skin, watermark, text, signature"
   },
   {
     "id": "erotic_boudoir",
     "name": "Erotic & Sensual Boudoir (RAW 35mm)",
-    "positive_suffix": "raw candid photo, seductive sensual boudoir pose, warm candlelight, dim intimate atmosphere, soft rim lighting, natural skin pores, realistic body proportions, symmetrical breasts, shot on 35mm f/1.4 lens, film grain, photorealistic",
+    "positive_suffix": "raw candid photo, seductive sensual boudoir pose, intimate atmosphere, natural skin pores, realistic body proportions, symmetrical breasts, shot on 35mm f/1.4 lens, film grain, photorealistic",
     "negative_prompt": "(octane render, render, drawing, anime, bad photo, bad photography:1.3), (worst quality, low quality, blurry:1.2), (bad teeth, deformed teeth, deformed lips), (bad hands, bad fingers, deformed hands, mutated hands:1.4), (deformed, distorted, disfigured:1.3), extra limbs, fused limbs, bad anatomy, plastic skin, watermark, text, signature"
   }
 ]

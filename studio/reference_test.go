@@ -126,6 +126,7 @@ func TestHandleGenerate_StagesStyleAndSubjectReferencesAndCleansUp(t *testing.T)
 		Manager:      mockMgr,
 		Exporter:     studio.NewExporter(paths.OutputDir, cfg.Export),
 		Downloader:   studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, paths.LoraDir, cfg.HuggingFace),
+		Civitai:      studio.NewCivitaiClient(paths.SafetensorsDir, paths.LoraDir, cfg.Civitai),
 		Styles:       studio.NewStyleStore(paths.StylesDir),
 		ServerCfg:    cfg.Server,
 		PathsCfg:     paths,

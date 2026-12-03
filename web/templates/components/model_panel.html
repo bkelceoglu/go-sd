@@ -36,11 +36,15 @@
   <div class="model-tabs-nav">
     <button type="button" id="tabBtnLocal" class="model-tab-btn active" data-tab="local">
       <span class="tab-icon">💾</span>
-      <span>Installed Models</span>
+      <span>Installed</span>
     </button>
     <button type="button" id="tabBtnHF" class="model-tab-btn" data-tab="hf">
       <span class="tab-icon">🤗</span>
-      <span>HuggingFace Hub</span>
+      <span>HF Hub</span>
+    </button>
+    <button type="button" id="tabBtnCivitai" class="model-tab-btn" data-tab="civitai">
+      <span class="tab-icon">🎨</span>
+      <span>Civitai</span>
     </button>
   </div>
 
@@ -139,12 +143,14 @@
         >
         <button type="button" id="hfClearSearchBtn" class="clear-btn hidden" title="Clear search">✕</button>
       </div>
-      <select id="hfTargetSelect" aria-label="HuggingFace download target" class="btn-subtle">
-        <option value="ipex" selected>Checkpoint</option>
-        <option value="lora">LoRA</option>
-        <option value="openvino">OpenVINO</option>
-      </select>
-      <button type="button" id="hfSearchBtn" class="btn-subtle btn-search-go">Search</button>
+      <div class="hf-search-controls">
+        <select id="hfTargetSelect" aria-label="HuggingFace download target" class="hf-target-select">
+          <option value="ipex" selected>Checkpoint</option>
+          <option value="lora">LoRA</option>
+          <option value="openvino">OpenVINO</option>
+        </select>
+        <button type="button" id="hfSearchBtn" class="btn-subtle btn-search-go">Search</button>
+      </div>
     </div>
 
     <!-- HF Category Filter Chips -->
@@ -170,6 +176,91 @@
       <button type="button" id="hfPrevPageBtn" class="btn-page" disabled>← Prev</button>
       <span id="hfPageIndicator" class="page-indicator">Page 1 of 1</span>
       <button type="button" id="hfNextPageBtn" class="btn-page" disabled>Next →</button>
+    </div>
+  </div>
+
+  <!-- ============================================== -->
+  <!-- TAB 3: CIVITAI HUB SEARCH & DOWNLOADER         -->
+  <!-- ============================================== -->
+  <div id="tabContentCivitai" class="model-tab-content">
+    <div class="civitai-token-bar">
+      <input
+        type="password"
+        id="civitaiTokenInput"
+        class="form-input civitai-token-input"
+        placeholder="Civitai API Token (required for +18)"
+        autocomplete="off"
+      >
+      <button type="button" id="civitaiTokenToggleBtn" class="btn-subtle" title="Show/hide API token">👁️</button>
+      <button type="button" id="civitaiTokenClearBtn" class="btn-subtle" title="Clear saved token">✕</button>
+    </div>
+
+    <div class="civitai-nsfw-row">
+      <label class="checkbox-row">
+        <input type="checkbox" id="civitaiNsfwInput">
+        <span>Include +18 / NSFW</span>
+      </label>
+      <div id="civitaiTokenHint" class="civitai-hint hidden">Add your free Civitai API token above to browse/download +18 models.</div>
+    </div>
+
+    <div class="hf-search-container">
+      <div class="hf-search-input-wrap">
+        <span class="search-icon">🔍</span>
+        <input
+          type="text"
+          id="civitaiSearchInput"
+          class="form-input hf-search-input"
+          placeholder="Search Civitai (e.g. lustify, boudoir, skin)..."
+        >
+        <button type="button" id="civitaiClearSearchBtn" class="clear-btn hidden" title="Clear search">✕</button>
+      </div>
+      <div class="hf-search-controls">
+        <select id="civitaiTargetSelect" aria-label="Civitai download target" class="hf-target-select">
+          <option value="Checkpoint" selected>Checkpoint</option>
+          <option value="LORA">LoRA</option>
+        </select>
+        <select id="civitaiBaseModelSelect" aria-label="Civitai base model" class="hf-target-select">
+          <option value="SDXL 1.0" selected>SDXL 1.0</option>
+          <option value="Pony">Pony</option>
+          <option value="Illustrious">Illustrious</option>
+          <option value="All">All Bases</option>
+        </select>
+        <button type="button" id="civitaiSearchBtn" class="btn-subtle btn-search-go">Search</button>
+      </div>
+      <div class="hf-search-controls">
+        <select id="civitaiSortSelect" aria-label="Civitai sort order" class="hf-target-select">
+          <option value="Most Downloaded" selected>Sort: Most Downloaded</option>
+          <option value="Highest Rated">Sort: Highest Rated</option>
+          <option value="Newest">Sort: Newest</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="hf-filter-chips" id="civitaiFilterChips">
+      <button type="button" class="chip active" data-query="" data-tag="">⚡ Popular SDXL</button>
+      <button type="button" class="chip" data-query="photorealistic" data-tag="">📸 Photorealistic</button>
+      <button type="button" class="chip" data-query="skin detail" data-tag="">✨ Skin &amp; Detail</button>
+      <button type="button" class="chip" data-query="anatomy" data-tag="">🧬 Anatomy</button>
+      <button type="button" class="chip" data-query="boudoir" data-tag="">🕯️ Boudoir</button>
+      <button type="button" class="chip" data-query="" data-tag="" data-base="Pony">🦄 Pony</button>
+    </div>
+
+    <div class="hf-storage-hint">
+      <span id="civitaiStorageHintText">📁 Target Folder: <code>models/Stable-diffusion/</code></span>
+    </div>
+
+    <div id="civitaiNoticeBanner" class="civitai-notice hidden"></div>
+
+    <div id="civitaiModelList" class="hf-models-list">
+      <div class="hf-loading-state">
+        <span>Open Civitai search or click a quick filter chip above.</span>
+      </div>
+    </div>
+
+    <div id="civitaiPagination" class="hf-pagination">
+      <button type="button" id="civitaiPrevPageBtn" class="btn-page" disabled>← Prev</button>
+      <span id="civitaiPageIndicator" class="page-indicator">Page 1</span>
+      <button type="button" id="civitaiNextPageBtn" class="btn-page" disabled>Next →</button>
     </div>
   </div>
 </section>

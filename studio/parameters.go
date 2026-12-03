@@ -3,7 +3,9 @@ package studio
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -11,14 +13,23 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
-var wildcardRegex = regexp.MustCompile(`\{([^{}]+)\}`)
+var (
+	wildcardRegex      = regexp.MustCompile(`\{([^{}]+)\}`)
+	styleIDCleanup     = regexp.MustCompile(`[^a-z0-9_]+`)
+	leadingNumPrefixRe = regexp.MustCompile(`^\d+[_-]+`)
+	styleFileMu        sync.Mutex
+)
+
+const userStylesFilename = "50_user_styles.json"
 
 // StylePreset defines a user-extensible prompt modifier recipe loaded from styles/.
 type StylePreset struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
+	Category       string `json:"category,omitempty"`
 	PositiveSuffix string `json:"positive_suffix"`
 	NegativePrompt string `json:"negative_prompt"`
 }
@@ -50,9 +61,40 @@ func (s *StyleStore) Presets() ([]StylePreset, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
+		category := categoryFromFilename(entry.Name())
+		for i := range loaded {
+			if strings.TrimSpace(loaded[i].Category) == "" {
+				loaded[i].Category = category
+			}
+		}
 		presets = mergePresets(presets, loaded, seen)
 	}
 	return presets, nil
+}
+
+func categoryFromFilename(filename string) string {
+	base := strings.TrimSuffix(filename, filepath.Ext(filename))
+	base = leadingNumPrefixRe.ReplaceAllString(base, "")
+	words := strings.FieldsFunc(base, func(r rune) bool {
+		return r == '_' || r == '-'
+	})
+	if len(words) == 0 {
+		return "General"
+	}
+	for i, w := range words {
+		words[i] = formatCategoryWord(w)
+	}
+	return strings.Join(words, " ")
+}
+
+func formatCategoryWord(word string) string {
+	lower := strings.ToLower(word)
+	switch lower {
+	case "3d", "2d", "hd", "ai":
+		return strings.ToUpper(lower)
+	default:
+		return strings.ToUpper(lower[:1]) + lower[1:]
+	}
 }
 
 // BuildPrompt applies presetID from stylesDir to userPrompt.
@@ -67,6 +109,101 @@ func (s *StyleStore) BuildPrompt(userPrompt, presetID string) (positive string, 
 		return trimmed, selected.NegativePrompt
 	}
 	return fmt.Sprintf("%s, %s", trimmed, selected.PositiveSuffix), selected.NegativePrompt
+}
+
+// SanitizeStyleID normalizes a style ID (falling back to fallbackName) into [a-z0-9_]+.
+func SanitizeStyleID(raw, fallbackName string) string {
+	candidate := strings.ToLower(strings.TrimSpace(cmp.Or(raw, fallbackName)))
+	candidate = styleIDCleanup.ReplaceAllString(candidate, "_")
+	return strings.Trim(candidate, "_")
+}
+
+// SaveCustomPreset validates and atomically upserts preset into styles/50_user_styles.json.
+func (s *StyleStore) SaveCustomPreset(preset StylePreset) (StylePreset, error) {
+	if s == nil || s.stylesDir == "" {
+		return StylePreset{}, errors.New("styles directory is not configured")
+	}
+	preset.Name = strings.TrimSpace(preset.Name)
+	preset.PositiveSuffix = strings.TrimSpace(preset.PositiveSuffix)
+	preset.NegativePrompt = strings.TrimSpace(preset.NegativePrompt)
+	if preset.Name == "" {
+		return StylePreset{}, errors.New("style name is required")
+	}
+	if preset.PositiveSuffix == "" {
+		return StylePreset{}, errors.New("positive prompt suffix is required")
+	}
+	preset.ID = SanitizeStyleID(preset.ID, preset.Name)
+	if preset.ID == "" || preset.ID == "raw_custom" {
+		return StylePreset{}, errors.New("style id is invalid or reserved")
+	}
+
+	styleFileMu.Lock()
+	defer styleFileMu.Unlock()
+
+	if err := os.MkdirAll(s.stylesDir, 0755); err != nil {
+		return StylePreset{}, fmt.Errorf("creating styles directory: %w", err)
+	}
+	targetPath := filepath.Join(s.stylesDir, userStylesFilename)
+	existing, err := loadExistingUserStyles(targetPath)
+	if err != nil {
+		return StylePreset{}, err
+	}
+	existing = upsertUserStyle(existing, preset)
+	if err := writeJSONAtomic(targetPath, existing); err != nil {
+		return StylePreset{}, err
+	}
+	return preset, nil
+}
+
+func loadExistingUserStyles(path string) ([]StylePreset, error) {
+	list, err := parseStyleJSON(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []StylePreset{}, nil
+		}
+		return nil, err
+	}
+	if list == nil {
+		return []StylePreset{}, nil
+	}
+	return list, nil
+}
+
+func upsertUserStyle(list []StylePreset, incoming StylePreset) []StylePreset {
+	idx := slices.IndexFunc(list, func(p StylePreset) bool {
+		return p.ID == incoming.ID
+	})
+	if idx >= 0 {
+		list[idx] = incoming
+		return list
+	}
+	return append(list, incoming)
+}
+
+func writeJSONAtomic(targetPath string, data any) error {
+	encoded, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding user styles: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(targetPath), ".styles_*.json")
+	if err != nil {
+		return fmt.Errorf("creating temp styles file: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(append(encoded, '\n')); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("writing temp styles file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, targetPath); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("committing user styles file: %w", err)
+	}
+	return nil
 }
 
 func findPresetOrFirst(presets []StylePreset, presetID string) StylePreset {

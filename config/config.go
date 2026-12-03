@@ -16,6 +16,7 @@ type Settings struct {
 	Engine      Engine      `json:"engine"`
 	IPAdapter   IPAdapter   `json:"ip_adapter"`
 	HuggingFace HuggingFace `json:"huggingface"`
+	Civitai     Civitai     `json:"civitai"`
 	Export      Export      `json:"export"`
 }
 
@@ -32,17 +33,20 @@ type Server struct {
 
 // Paths defines configurable workspace directories and worker scripts.
 type Paths struct {
-	StylesDir        string `json:"styles_dir"`
-	NegativesDir     string `json:"negatives_dir"`
-	WebDir           string `json:"web_dir"`
-	OutputDir        string `json:"output_dir"`
-	DateFolderLayout string `json:"date_folder_layout"`
-	SafetensorsDir   string `json:"safetensors_dir"`
-	OpenVINODir      string `json:"openvino_dir"`
-	IPAdapterDir     string `json:"ip_adapter_dir"`
-	LoraDir          string `json:"lora_dir"`
-	WorkerScript     string `json:"worker_script"`
-	OpenVINOWorker   string `json:"openvino_worker"`
+	StylesDir           string `json:"styles_dir"`
+	NegativesDir        string `json:"negatives_dir"`
+	WebDir              string `json:"web_dir"`
+	OutputDir           string `json:"output_dir"`
+	DateFolderLayout    string `json:"date_folder_layout"`
+	SafetensorsDir      string `json:"safetensors_dir"`
+	OpenVINODir         string `json:"openvino_dir"`
+	IPAdapterDir        string `json:"ip_adapter_dir"`
+	LoraDir             string `json:"lora_dir"`
+	StyleAnalyzerScript string `json:"style_analyzer_script"`
+	StyleTaxonomyPath   string `json:"style_taxonomy_path"`
+	StyleCacheDir       string `json:"style_cache_dir"`
+	WorkerScript        string `json:"worker_script"`
+	OpenVINOWorker      string `json:"openvino_worker"`
 }
 
 // Engine defines inference backend defaults and lifecycle timeouts.
@@ -85,6 +89,13 @@ type HuggingFace struct {
 	IgnoredOpenVINOSuffixes []string `json:"ignored_openvino_suffixes"`
 }
 
+// Civitai defines Civitai REST API settings and defaults.
+type Civitai struct {
+	BaseURL          string `json:"base_url"`
+	APITimeoutSec    int    `json:"api_timeout_sec"`
+	DefaultPageLimit int    `json:"default_page_limit"`
+}
+
 // Export defines digital storefront packaging parameters and template paths.
 type Export struct {
 	MaxTags                 int      `json:"max_tags"`
@@ -110,6 +121,7 @@ func Default() Settings {
 		Engine:      defaultEngine(),
 		IPAdapter:   defaultIPAdapter(),
 		HuggingFace: defaultHuggingFace(),
+		Civitai:     defaultCivitai(),
 		Export:      defaultExport(),
 	}
 }
@@ -156,17 +168,20 @@ func defaultServer() Server {
 
 func defaultPaths() Paths {
 	return Paths{
-		StylesDir:        "styles",
-		NegativesDir:     "negatives",
-		WebDir:           "web",
-		OutputDir:        "output",
-		DateFolderLayout: "02.01.2006",
-		SafetensorsDir:   filepath.Join("models", "Stable-diffusion"),
-		OpenVINODir:      filepath.Join("models", "OpenVINO"),
-		IPAdapterDir:     filepath.Join("models", "IP-Adapter"),
-		LoraDir:          filepath.Join("models", "Lora"),
-		WorkerScript:     filepath.Join("engine", "worker.py"),
-		OpenVINOWorker:   filepath.Join("engine", "openvino_worker.py"),
+		StylesDir:           "styles",
+		NegativesDir:        "negatives",
+		WebDir:              "web",
+		OutputDir:           "output",
+		DateFolderLayout:    "02.01.2006",
+		SafetensorsDir:      filepath.Join("models", "Stable-diffusion"),
+		OpenVINODir:         filepath.Join("models", "OpenVINO"),
+		IPAdapterDir:        filepath.Join("models", "IP-Adapter"),
+		LoraDir:             filepath.Join("models", "Lora"),
+		StyleAnalyzerScript: filepath.Join("engine", "style_analyzer.py"),
+		StyleTaxonomyPath:   filepath.Join("config", "style_taxonomy.json"),
+		StyleCacheDir:       filepath.Join("models", "Style-Analyzer"),
+		WorkerScript:        filepath.Join("engine", "worker.py"),
+		OpenVINOWorker:      filepath.Join("engine", "openvino_worker.py"),
 	}
 }
 
@@ -247,6 +262,9 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Paths.OpenVINODir = cmp.Or(cfg.Paths.OpenVINODir, def.Paths.OpenVINODir)
 	cfg.Paths.IPAdapterDir = cmp.Or(cfg.Paths.IPAdapterDir, def.Paths.IPAdapterDir)
 	cfg.Paths.LoraDir = cmp.Or(cfg.Paths.LoraDir, def.Paths.LoraDir)
+	cfg.Paths.StyleAnalyzerScript = cmp.Or(cfg.Paths.StyleAnalyzerScript, def.Paths.StyleAnalyzerScript)
+	cfg.Paths.StyleTaxonomyPath = cmp.Or(cfg.Paths.StyleTaxonomyPath, def.Paths.StyleTaxonomyPath)
+	cfg.Paths.StyleCacheDir = cmp.Or(cfg.Paths.StyleCacheDir, def.Paths.StyleCacheDir)
 	cfg.IPAdapter.RepoID = cmp.Or(cfg.IPAdapter.RepoID, def.IPAdapter.RepoID)
 	cfg.IPAdapter.Subfolder = cmp.Or(cfg.IPAdapter.Subfolder, def.IPAdapter.Subfolder)
 	cfg.IPAdapter.WeightName = cmp.Or(cfg.IPAdapter.WeightName, def.IPAdapter.WeightName)
@@ -257,4 +275,15 @@ func applyFallbacks(cfg *Settings) {
 	cfg.IPAdapter.StyleLayoutRatio = cmp.Or(cfg.IPAdapter.StyleLayoutRatio, def.IPAdapter.StyleLayoutRatio)
 	cfg.IPAdapter.MaxUploadMB = cmp.Or(cfg.IPAdapter.MaxUploadMB, def.IPAdapter.MaxUploadMB)
 	cfg.HuggingFace.BaseURL = cmp.Or(cfg.HuggingFace.BaseURL, def.HuggingFace.BaseURL)
+	cfg.Civitai.BaseURL = cmp.Or(cfg.Civitai.BaseURL, def.Civitai.BaseURL)
+	cfg.Civitai.APITimeoutSec = cmp.Or(cfg.Civitai.APITimeoutSec, def.Civitai.APITimeoutSec)
+	cfg.Civitai.DefaultPageLimit = cmp.Or(cfg.Civitai.DefaultPageLimit, def.Civitai.DefaultPageLimit)
+}
+
+func defaultCivitai() Civitai {
+	return Civitai{
+		BaseURL:          "https://civitai.com/api/v1",
+		APITimeoutSec:    15,
+		DefaultPageLimit: 10,
+	}
 }

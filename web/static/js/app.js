@@ -1,11 +1,13 @@
-import { fetchStatus, fetchPresets, fetchNegativePresets, fetchLoras, fetchGallery, deleteGalleryImages } from './api.js?v=16';
-import { state, clearSelection } from './state.js?v=16';
-import { initGenerator, populatePresets, populateNegativePresets, populateLoras } from './generator.js?v=16';
-import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=16';
-import { initExporter, openExportModal } from './exporter.js?v=16';
-import { initLightbox, openLightbox } from './lightbox.js?v=16';
-import { initModelManager, updateModelUI, populateModelsDropdown } from './model_manager.js?v=16';
-import { initWorkspaceLayout } from './layout.js?v=16';
+import { fetchStatus, fetchPresets, fetchNegativePresets, fetchLoras, fetchGallery, deleteGalleryImages, analyzeStyleFromImage } from './api.js?v=21';
+import { state, clearSelection } from './state.js?v=21';
+import { initGenerator, populatePresets, populateNegativePresets, populateLoras, selectPresetById } from './generator.js?v=21';
+import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=21';
+import { initExporter, openExportModal } from './exporter.js?v=21';
+import { initStyleCreator, openStyleCreatorModal } from './style_creator.js?v=21';
+import { initLightbox, openLightbox } from './lightbox.js?v=21';
+import { initModelManager, updateModelUI, populateModelsDropdown, refreshModelsList } from './model_manager.js?v=21';
+import { initCivitaiManager, onCivitaiTabActivated } from './civitai_manager.js?v=21';
+import { initWorkspaceLayout } from './layout.js?v=21';
 
 function bootStudio() {
   console.log('[GO-SD] Initializing studio components...');
@@ -47,12 +49,19 @@ function initUIComponents() {
     }
   };
 
+  initCivitaiManager(
+    showToast,
+    () => refreshModelsList(),
+    () => fetchLoras().then(populateLoras).catch(() => {})
+  );
+
   initModelManager(
     (updatedStatus) => {
       state.status = updatedStatus;
     },
     showToast,
-    () => fetchLoras().then(populateLoras).catch(() => {})
+    () => fetchLoras().then(populateLoras).catch(() => {}),
+    () => onCivitaiTabActivated()
   );
 
   initLightbox((filename) => handleImagesDeletion([filename]));
@@ -108,8 +117,24 @@ function initUIComponents() {
       removeLiveCard();
       renderSession(state.sessionImages, (img) => openLightbox(img));
       showToast(errMsg, 'error', 15000);
+    },
+    async (imageDataURL) => {
+      try {
+        const analysis = await analyzeStyleFromImage(imageDataURL);
+        openStyleCreatorModal(imageDataURL, analysis);
+      } catch (err) {
+        showToast(err.message || 'Style analysis failed', 'error', 12000);
+      }
     }
   );
+
+  initStyleCreator(async (savedPreset) => {
+    const presets = await fetchPresets();
+    state.presets = presets;
+    populatePresets(presets);
+    selectPresetById(savedPreset.id);
+    showToast(`Saved style "${savedPreset.name}" to styles/50_user_styles.json`, 'success', 6000);
+  }, showToast);
 
   initExporter(
     (msg) => showToast(msg, 'success', 8000),

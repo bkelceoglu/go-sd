@@ -37,6 +37,7 @@ type Server struct {
 	manager      EngineSupervisor
 	exporter     *Exporter
 	downloader   *HFDownloader
+	civitai      *CivitaiClient
 	styles       *StyleStore
 	negatives    *NegativeStore
 	loras        *LoraStore
@@ -56,6 +57,7 @@ func NewServer(deps ServerDeps) (*Server, error) {
 		manager:      deps.Manager,
 		exporter:     deps.Exporter,
 		downloader:   deps.Downloader,
+		civitai:      deps.Civitai,
 		styles:       deps.Styles,
 		negatives:    deps.Negatives,
 		loras:        deps.Loras,
@@ -94,6 +96,8 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model/load", s.handleModelLoad)
 	mux.HandleFunc("POST /api/model/unload", s.handleModelUnload)
 	mux.HandleFunc("GET /api/presets", s.handlePresets)
+	mux.HandleFunc("POST /api/styles/analyze", s.handleStyleAnalyze)
+	mux.HandleFunc("POST /api/styles", s.handleStyleSave)
 	mux.HandleFunc("GET /api/negatives", s.handleNegatives)
 	mux.HandleFunc("GET /api/loras", s.handleLoras)
 	mux.HandleFunc("GET /api/gallery", s.handleGallery)
@@ -109,6 +113,8 @@ func (s *Server) registerHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/hf/download/status", s.handleHFDownloadStatus)
 	mux.HandleFunc("POST /api/hf/download/cancel", s.handleHFDownloadCancel)
 	mux.HandleFunc("GET /api/hf/model/info", s.handleHFModelInfo)
+	mux.HandleFunc("GET /api/civitai/search", s.handleCivitaiSearch)
+	mux.HandleFunc("POST /api/civitai/download", s.handleCivitaiDownload)
 }
 
 func (s *Server) registerAssetRoutes(mux *http.ServeMux) {

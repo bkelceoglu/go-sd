@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -95,11 +94,24 @@ type hfTreeEntry struct {
 }
 
 type streamSpec struct {
-	task       *DownloadTask
-	fileURL    string
-	destPath   string
-	downloaded *int64
-	startTime  time.Time
+	task           *DownloadTask
+	fileURL        string
+	destPath       string
+	downloaded     *int64
+	startTime      time.Time
+	bearerToken    string
+	validateBinary bool
+}
+
+// ExternalDownloadSpec configures an authenticated or external hub download (e.g. Civitai).
+type ExternalDownloadSpec struct {
+	TaskID      string
+	RepoID      string
+	Filename    string
+	DownloadURL string
+	Engine      string
+	BearerToken string
+	OnComplete  func(destPath string)
 }
 
 // SearchQuery groups parameters for HuggingFace Hub queries.
@@ -459,13 +471,20 @@ func splitRepoID(id string) (author string, name string) {
 	return "", id
 }
 
+func snapshotTask(t *DownloadTask) *DownloadTask {
+	copyTask := *t
+	copyTask.cancelFunc = nil
+	return &copyTask
+}
+
 // StartDownload launches an asynchronous model download for IPEX or OpenVINO.
 func (d *HFDownloader) StartDownload(repoID, filename, engineType string) (*DownloadTask, error) {
 	taskKey := fmt.Sprintf("%s/%s", repoID, filename)
 	d.mu.Lock()
 	if existing, found := d.tasks[taskKey]; found && existing.Status == "downloading" {
+		snap := snapshotTask(existing)
 		d.mu.Unlock()
-		return existing, nil
+		return snap, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &DownloadTask{
@@ -478,6 +497,7 @@ func (d *HFDownloader) StartDownload(repoID, filename, engineType string) (*Down
 		cancelFunc: cancel,
 	}
 	d.tasks[taskKey] = task
+	snap := snapshotTask(task)
 	d.mu.Unlock()
 
 	if engineType == engine.EngineOpenVINO {
@@ -485,7 +505,62 @@ func (d *HFDownloader) StartDownload(repoID, filename, engineType string) (*Down
 	} else {
 		go d.executeSingleFileDownload(ctx, task)
 	}
-	return task, nil
+	return snap, nil
+}
+
+// StartExternalDownload launches a tracked download from an external source such as Civitai.
+func (d *HFDownloader) StartExternalDownload(extSpec ExternalDownloadSpec) (*DownloadTask, error) {
+	taskKey := cmp.Or(extSpec.TaskID, fmt.Sprintf("%s/%s", extSpec.RepoID, extSpec.Filename))
+	d.mu.Lock()
+	if existing, found := d.tasks[taskKey]; found && existing.Status == "downloading" {
+		snap := snapshotTask(existing)
+		d.mu.Unlock()
+		return snap, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	task := &DownloadTask{
+		ID:         taskKey,
+		RepoID:     extSpec.RepoID,
+		Filename:   filepath.Base(extSpec.Filename),
+		Engine:     cmp.Or(extSpec.Engine, engine.EngineIPEX),
+		Status:     "downloading",
+		StartTime:  time.Now(),
+		cancelFunc: cancel,
+	}
+	d.tasks[taskKey] = task
+	snap := snapshotTask(task)
+	d.mu.Unlock()
+
+	go d.executeExternalDownload(ctx, task, extSpec)
+	return snap, nil
+}
+
+func (d *HFDownloader) executeExternalDownload(ctx context.Context, task *DownloadTask, extSpec ExternalDownloadSpec) {
+	targetDir := d.modelsDir
+	if task.Engine == engine.EngineLora && d.loraDir != "" {
+		targetDir = d.loraDir
+	}
+	destPath := filepath.Join(targetDir, filepath.Base(task.Filename))
+	var downloaded int64
+	spec := streamSpec{
+		task:           task,
+		fileURL:        extSpec.DownloadURL,
+		destPath:       destPath,
+		downloaded:     &downloaded,
+		startTime:      time.Now(),
+		bearerToken:    strings.TrimSpace(extSpec.BearerToken),
+		validateBinary: true,
+	}
+	log.Printf("[HUB DOWNLOAD] Starting external download of %s", task.Filename)
+	if err := d.streamToFile(ctx, spec, true); err != nil {
+		d.handleStreamError(ctx, task, err)
+		return
+	}
+	d.completeTask(task)
+	if extSpec.OnComplete != nil {
+		extSpec.OnComplete(destPath)
+	}
+	log.Printf("[HUB DOWNLOAD COMPLETE] %s saved to %s", task.Filename, destPath)
 }
 
 func (d *HFDownloader) shouldSkipOpenVINOFile(relPath string) bool {
@@ -631,7 +706,7 @@ func (d *HFDownloader) streamToFile(ctx context.Context, spec streamSpec, useCon
 	if err := os.MkdirAll(filepath.Dir(spec.destPath), 0755); err != nil {
 		return fmt.Errorf("creating destination directory: %w", err)
 	}
-	resp, err := d.openDownloadStream(ctx, spec.fileURL)
+	resp, err := d.openDownloadStream(ctx, spec)
 	if err != nil {
 		return err
 	}
@@ -643,18 +718,30 @@ func (d *HFDownloader) streamToFile(ctx context.Context, spec streamSpec, useCon
 	return d.copyWithProgress(ctx, resp.Body, spec)
 }
 
-func (d *HFDownloader) openDownloadStream(ctx context.Context, fileURL string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
+func (d *HFDownloader) openDownloadStream(ctx context.Context, spec streamSpec) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.fileURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating download request: %w", err)
+	}
+	req.Header.Set("User-Agent", "go-sd/0.1")
+	if spec.bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+spec.bearerToken)
 	}
 	resp, err := d.streamHTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to hub: %w", err)
 	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("Civitai API token required or invalid (HTTP %d)", resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("hub returned status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download host returned status %d", resp.StatusCode)
+	}
+	if spec.validateBinary && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("Civitai API token required or invalid (received HTML login page instead of model binary)")
 	}
 	return resp, nil
 }
@@ -784,9 +871,9 @@ func (d *HFDownloader) CancelDownload(taskID string) bool {
 func (d *HFDownloader) Tasks() []*DownloadTask {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	out := slices.Collect(maps.Values(d.tasks))
-	if out == nil {
-		return []*DownloadTask{}
+	out := make([]*DownloadTask, 0, len(d.tasks))
+	for _, t := range d.tasks {
+		out = append(out, snapshotTask(t))
 	}
 	return out
 }

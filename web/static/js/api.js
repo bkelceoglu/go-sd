@@ -248,3 +248,55 @@ export async function fetchHFModelInfo(repoId) {
   }
   return res.json();
 }
+
+export async function analyzeStyleFromImage(imageData) {
+  const res = await fetch('/api/styles/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image_data: imageData })
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Style analysis failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function saveStylePreset(preset) {
+  const res = await fetch('/api/styles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(preset)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Failed to save style (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function searchCivitaiModels({ q = '', tag = '', type = 'Checkpoint', baseModel = 'SDXL 1.0', sort = 'Most Downloaded', nsfw = false, cursor = '', limit = 10 }, token = '') {
+  const params = new URLSearchParams({ q, tag, type, base_model: baseModel, sort, nsfw: String(Boolean(nsfw)), cursor, limit: String(limit) });
+  const headers = token ? { 'X-Civitai-Token': token } : {};
+  const res = await fetch(`/api/civitai/search?${params.toString()}`, { headers });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Civitai search failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function downloadCivitaiModel(payload, token = '') {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Civitai-Token'] = token;
+  const res = await fetch('/api/civitai/download', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Civitai download failed (${res.status})`);
+  }
+  return res.json();
+}

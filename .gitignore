@@ -40,10 +40,17 @@ models/IP-Adapter/*
 !models/IP-Adapter/.gitkeep
 !models/Lora/
 models/Lora/*.safetensors
+!models/Style-Analyzer/
+models/Style-Analyzer/*
+!models/Style-Analyzer/.gitkeep
+
+# User-Generated Local Style Presets
+styles/50_user_styles.json
 
 # Environment & Secrets
 .env
 .env.*
+docs/civitai_key
 
 # OS & IDE Files
 .DS_Store

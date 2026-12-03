@@ -9,8 +9,8 @@ import {
   fetchHFDownloadStatus,
   cancelHFDownload,
   fetchHFModelInfo
-} from './api.js?v=16';
-import { state } from './state.js?v=16';
+} from './api.js?v=21';
+import { state } from './state.js?v=21';
 
 let isBusy = false;
 let activeEngine = 'ipex'; // "ipex" | "openvino"
@@ -30,15 +30,18 @@ let activeDownloadsMap = {};
 let toastCallback = null;
 let statusUpdateCallback = null;
 let loraDownloadedCallback = null;
+let civitaiTabOpenCallback = null;
 
-export function initModelManager(onStatusUpdated, showToastFn, onLoraDownloaded) {
+export function initModelManager(onStatusUpdated, showToastFn, onLoraDownloaded, onCivitaiTabOpen) {
   toastCallback = showToastFn;
   statusUpdateCallback = onStatusUpdated;
   loraDownloadedCallback = onLoraDownloaded || null;
+  civitaiTabOpenCallback = onCivitaiTabOpen || null;
 
   // Direct Tab Button Click Handlers
   const tabBtnLocal = document.getElementById('tabBtnLocal');
   const tabBtnHF = document.getElementById('tabBtnHF');
+  const tabBtnCivitai = document.getElementById('tabBtnCivitai');
 
   if (tabBtnLocal) {
     tabBtnLocal.addEventListener('click', (e) => {
@@ -50,6 +53,12 @@ export function initModelManager(onStatusUpdated, showToastFn, onLoraDownloaded)
     tabBtnHF.addEventListener('click', (e) => {
       e.preventDefault();
       switchTab('hf');
+    });
+  }
+  if (tabBtnCivitai) {
+    tabBtnCivitai.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchTab('civitai');
     });
   }
 
@@ -155,25 +164,22 @@ export function initModelManager(onStatusUpdated, showToastFn, onLoraDownloaded)
 
 export function switchTab(tab) {
   activeTab = tab;
-  const tabBtnLocal = document.getElementById('tabBtnLocal');
-  const tabBtnHF = document.getElementById('tabBtnHF');
-  const tabContentLocal = document.getElementById('tabContentLocal');
-  const tabContentHF = document.getElementById('tabContentHF');
+  const tabs = {
+    local: { btn: document.getElementById('tabBtnLocal'), panel: document.getElementById('tabContentLocal') },
+    hf: { btn: document.getElementById('tabBtnHF'), panel: document.getElementById('tabContentHF') },
+    civitai: { btn: document.getElementById('tabBtnCivitai'), panel: document.getElementById('tabContentCivitai') },
+  };
 
-  if (tab === 'local') {
-    if (tabBtnLocal) tabBtnLocal.classList.add('active');
-    if (tabBtnHF) tabBtnHF.classList.remove('active');
-    if (tabContentLocal) tabContentLocal.classList.add('active');
-    if (tabContentHF) tabContentHF.classList.remove('active');
-  } else {
-    if (tabBtnHF) tabBtnHF.classList.add('active');
-    if (tabBtnLocal) tabBtnLocal.classList.remove('active');
-    if (tabContentHF) tabContentHF.classList.add('active');
-    if (tabContentLocal) tabContentLocal.classList.remove('active');
+  Object.entries(tabs).forEach(([key, els]) => {
+    const isActive = key === tab;
+    els.btn?.classList.toggle('active', isActive);
+    els.panel?.classList.toggle('active', isActive);
+  });
 
-    if (!hfHasLoaded) {
-      loadHFModels();
-    }
+  if (tab === 'hf' && !hfHasLoaded) {
+    loadHFModels();
+  } else if (tab === 'civitai' && civitaiTabOpenCallback) {
+    civitaiTabOpenCallback();
   }
 }
 

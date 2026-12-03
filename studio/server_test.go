@@ -68,6 +68,7 @@ func setupTestStudioServer(t *testing.T) (*httptest.Server, string) {
 		Manager:    mgr,
 		Exporter:   studio.NewExporter(paths.OutputDir, cfg.Export),
 		Downloader: studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, paths.LoraDir, cfg.HuggingFace),
+		Civitai:    studio.NewCivitaiClient(paths.SafetensorsDir, paths.LoraDir, cfg.Civitai),
 		Styles:     studio.NewStyleStore(paths.StylesDir),
 		Negatives:  studio.NewNegativeStore(paths.NegativesDir),
 		Loras:      studio.NewLoraStore(paths.LoraDir),
@@ -145,6 +146,70 @@ func verifyLorasEndpoint(t *testing.T, url string) {
 	}
 	if len(loras) != 1 || loras[0].Filename != "sample_test_lora.safetensors" {
 		t.Fatalf("unexpected loras payload: %+v", loras)
+	}
+}
+
+func TestServer_SaveCustomStyleEndpoint(t *testing.T) {
+	rootDir, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(rootDir, "config", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stylesDir := t.TempDir()
+	paths := config.Paths{
+		StylesDir:        stylesDir,
+		NegativesDir:     filepath.Join(rootDir, "negatives"),
+		WebDir:           filepath.Join(rootDir, "web"),
+		OutputDir:        t.TempDir(),
+		DateFolderLayout: "02.01.2006",
+		SafetensorsDir:   t.TempDir(),
+		OpenVINODir:      t.TempDir(),
+		LoraDir:          t.TempDir(),
+	}
+	mgr := engine.New(engine.Config{SafetensorsDir: paths.SafetensorsDir, OpenVINODir: paths.OpenVINODir, Device: "cpu"})
+	srv, err := studio.NewServer(studio.ServerDeps{
+		Manager:    mgr,
+		Exporter:   studio.NewExporter(paths.OutputDir, cfg.Export),
+		Downloader: studio.NewHFDownloader(paths.SafetensorsDir, paths.OpenVINODir, paths.LoraDir, cfg.HuggingFace),
+		Civitai:    studio.NewCivitaiClient(paths.SafetensorsDir, paths.LoraDir, cfg.Civitai),
+		Styles:     studio.NewStyleStore(stylesDir),
+		Negatives:  studio.NewNegativeStore(paths.NegativesDir),
+		Loras:      studio.NewLoraStore(paths.LoraDir),
+		ServerCfg:  cfg.Server,
+		PathsCfg:   paths,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	srv.RegisterRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	payload := `{"id":"my_custom_cinematic","name":"My Cinematic","positive_suffix":"anamorphic film still","negative_prompt":"anime"}`
+	resp, err := http.Post(ts.URL+"/api/styles", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("POST /api/styles failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/styles status = %d, want 201", resp.StatusCode)
+	}
+
+	getResp, err := http.Get(ts.URL + "/api/presets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer getResp.Body.Close()
+	var presets []studio.StylePreset
+	if err := json.NewDecoder(getResp.Body).Decode(&presets); err != nil {
+		t.Fatal(err)
+	}
+	if len(presets) != 1 || presets[0].ID != "my_custom_cinematic" {
+		t.Fatalf("expected saved custom style in GET /api/presets, got %+v", presets)
 	}
 }
 

@@ -107,6 +107,8 @@ class PromptEncoderTests(unittest.TestCase):
         self.assertEqual(out["negative_prompt_embeds"].shape, (1, 154, 2048))
         self.assertEqual(out["pooled_prompt_embeds"].shape, (1, 1280))
         self.assertEqual(out["negative_pooled_prompt_embeds"].shape, (1, 1280))
+        self.assertFalse(out["prompt_embeds"].is_inference())
+        self.assertFalse(out["pooled_prompt_embeds"].is_inference())
 
         unweighted = encode_sdxl_prompts(pipe, "anatomy", "bad hands")
         weighted = encode_sdxl_prompts(pipe, "(anatomy:1.4)", "bad hands")

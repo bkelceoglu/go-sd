@@ -1,6 +1,6 @@
-import { generateArtStream } from './api.js?v=16';
-import { state } from './state.js?v=16';
-import { focusModelPanel } from './model_manager.js?v=16';
+import { generateArtStream } from './api.js?v=21';
+import { state } from './state.js?v=21';
+import { focusModelPanel } from './model_manager.js?v=21';
 
 let loadedLoras = [];
 
@@ -9,7 +9,7 @@ const refState = {
   subjectDataURL: ''
 };
 
-export function initGenerator(onStart, onProgress, onSuccess, onError) {
+export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyzeStyle) {
   const form = document.getElementById('generatorForm');
   const presetSelect = document.getElementById('presetSelect');
   const presetPreview = document.getElementById('presetSuffixPreview');
@@ -25,6 +25,8 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
   const genBtn = document.getElementById('generateBtn');
   const genSpinner = document.getElementById('genSpinner');
   const genBtnText = document.getElementById('genBtnText');
+
+  const switchGeneratorTab = initGeneratorTabs();
 
   initReferenceSlot({
     slotKey: 'styleDataURL',
@@ -96,6 +98,23 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
   });
   syncToggleGroup(detailerEnabledInput, [detailerModeSelect, detailerDenoiseInput]);
 
+  const genStyleBtn = document.getElementById('generateStyleFromRefBtn');
+  const analyzeSpinner = document.getElementById('analyzeStyleSpinner');
+  const analyzeBtnText = document.getElementById('analyzeStyleBtnText');
+  genStyleBtn?.addEventListener('click', async () => {
+    if (!refState.styleDataURL || !onAnalyzeStyle) return;
+    genStyleBtn.disabled = true;
+    analyzeSpinner?.classList.remove('hidden');
+    if (analyzeBtnText) analyzeBtnText.textContent = 'Analyzing Style...';
+    try {
+      await onAnalyzeStyle(refState.styleDataURL);
+    } finally {
+      genStyleBtn.disabled = false;
+      analyzeSpinner?.classList.add('hidden');
+      if (analyzeBtnText) analyzeBtnText.textContent = '✨ Generate Style';
+    }
+  });
+
   randomSeedBtn.addEventListener('click', () => {
     seedInput.value = Math.floor(Math.random() * 2147483647);
   });
@@ -109,13 +128,17 @@ export function initGenerator(onStart, onProgress, onSuccess, onError) {
     });
   });
 
-  presetSelect.addEventListener('change', () => {
-    refreshPresetPreviewText();
-  });
-
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (state.isGenerating) return;
+
+    const promptInput = document.getElementById('promptInput');
+    if (!promptInput || !promptInput.value.trim()) {
+      switchGeneratorTab('basic');
+      promptInput?.focus();
+      if (onError) onError('Please enter a Subject Prompt.');
+      return;
+    }
 
     if (!state.status || !state.status.ready) {
       if (onError) onError('Model is in standby mode. Please click "⚡ Load Model" to activate the GPU engine.');
@@ -220,6 +243,24 @@ function buildGenerationPayload(presetSelect, widthInput, heightInput, stepsInpu
   return payload;
 }
 
+function initGeneratorTabs() {
+  const tabs = {
+    basic: { btn: document.getElementById('genTabBtnBasic'), panel: document.getElementById('genTabBasic') },
+    params: { btn: document.getElementById('genTabBtnParams'), panel: document.getElementById('genTabParams') },
+  };
+  const activate = (targetKey) => {
+    Object.entries(tabs).forEach(([key, els]) => {
+      const active = key === targetKey;
+      els.btn?.classList.toggle('active', active);
+      els.btn?.setAttribute('aria-selected', String(active));
+      els.panel?.classList.toggle('active', active);
+    });
+  };
+  tabs.basic.btn?.addEventListener('click', () => activate('basic'));
+  tabs.params.btn?.addEventListener('click', () => activate('params'));
+  return activate;
+}
+
 function initReferenceSlot(cfg) {
   const dropzone = document.getElementById(cfg.dropzoneId);
   const fileInput = document.getElementById(cfg.fileInputId);
@@ -302,11 +343,21 @@ function updateRefActiveBadge() {
 
 function syncStylePresetLock() {
   const presetSelect = document.getElementById('presetSelect');
+  const genStyleBtn = document.getElementById('generateStyleFromRefBtn');
+  const formGroup = document.getElementById('presetFormGroup') || presetSelect?.closest('.form-group');
+  const isLocked = Boolean(refState.styleDataURL);
+  if (genStyleBtn) {
+    genStyleBtn.classList.toggle('hidden', !isLocked);
+  }
   if (!presetSelect) return;
 
-  const isLocked = Boolean(refState.styleDataURL);
   presetSelect.disabled = isLocked;
-  presetSelect.closest('.form-group')?.classList.toggle('preset-group-locked', isLocked);
+  formGroup?.classList.toggle('preset-group-locked', isLocked);
+  if (isLocked) {
+    document.querySelectorAll('#presetAccordion .preset-cat-group[open]').forEach(d => {
+      d.open = false;
+    });
+  }
   refreshPresetPreviewText();
 }
 
@@ -456,16 +507,113 @@ function syncToggleGroup(checkboxEl, controls) {
 }
 
 export function populatePresets(presets) {
-  const select = document.getElementById('presetSelect');
-  select.innerHTML = '';
-  presets.forEach(p => {
-    const opt = document.createElement('option');
-    opt.value = p.id;
-    opt.textContent = p.name;
-    select.appendChild(opt);
+  const accordion = document.getElementById('presetAccordion');
+  const hiddenInput = document.getElementById('presetSelect');
+  const selectedName = document.getElementById('presetSelectedName');
+  if (!accordion || !hiddenInput) return;
+
+  const list = Array.isArray(presets) ? presets : [];
+  const prevId = hiddenInput.value;
+  accordion.innerHTML = '';
+
+  if (list.length === 0) {
+    hiddenInput.value = '';
+    if (selectedName) selectedName.textContent = 'No presets found';
+    refreshPresetPreviewText();
+    return;
+  }
+
+  const groups = groupPresetsByCategory(list);
+  groups.forEach((group, idx) => {
+    accordion.appendChild(buildPresetCategoryGroup(group.category, group.items, idx, accordion));
   });
 
-  if (presets.length > 0) {
-    refreshPresetPreviewText();
+  const initialId = list.some(p => p.id === prevId) ? prevId : list[0].id;
+  selectPresetById(initialId);
+}
+
+function groupPresetsByCategory(presets) {
+  const order = [];
+  const buckets = new Map();
+  presets.forEach(p => {
+    const cat = (p.category || 'General').trim() || 'General';
+    if (!buckets.has(cat)) {
+      buckets.set(cat, []);
+      order.push(cat);
+    }
+    buckets.get(cat).push(p);
+  });
+  return order.map(category => ({ category, items: buckets.get(category) }));
+}
+
+function buildPresetCategoryGroup(category, items, idx, accordion) {
+  const details = document.createElement('details');
+  details.className = 'preset-cat-group';
+  details.dataset.tone = String(idx % 6);
+
+  const summary = document.createElement('summary');
+  summary.className = 'preset-cat-summary';
+
+  const titleSpan = document.createElement('span');
+  titleSpan.textContent = category;
+
+  const metaSpan = document.createElement('span');
+  metaSpan.className = 'preset-cat-meta';
+  const countBadge = document.createElement('span');
+  countBadge.className = 'preset-cat-count';
+  countBadge.textContent = String(items.length);
+  const chevron = document.createElement('span');
+  chevron.className = 'preset-cat-chevron';
+  chevron.textContent = '▸';
+  metaSpan.append(countBadge, chevron);
+
+  summary.append(titleSpan, metaSpan);
+  details.appendChild(summary);
+
+  const itemsWrap = document.createElement('div');
+  itemsWrap.className = 'preset-cat-items';
+  items.forEach(p => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-item-btn';
+    btn.dataset.presetId = p.id;
+    btn.textContent = p.name;
+    btn.addEventListener('click', () => selectPresetById(p.id));
+    itemsWrap.appendChild(btn);
+  });
+  details.appendChild(itemsWrap);
+
+  details.addEventListener('toggle', () => {
+    if (!details.open) return;
+    accordion.querySelectorAll('.preset-cat-group[open]').forEach(other => {
+      if (other !== details) other.open = false;
+    });
+  });
+
+  return details;
+}
+
+export function selectPresetById(presetId) {
+  const hiddenInput = document.getElementById('presetSelect');
+  const selectedName = document.getElementById('presetSelectedName');
+  const accordion = document.getElementById('presetAccordion');
+  if (!hiddenInput || !state.presets || state.presets.length === 0) return;
+
+  const chosen = state.presets.find(p => p.id === presetId) || state.presets[0];
+  hiddenInput.value = chosen.id;
+  if (selectedName) {
+    selectedName.textContent = chosen.name;
   }
+
+  if (accordion) {
+    accordion.querySelectorAll('.preset-cat-group').forEach(grp => grp.classList.remove('has-active'));
+    accordion.querySelectorAll('.preset-item-btn').forEach(btn => {
+      const isMatch = btn.dataset.presetId === chosen.id;
+      btn.classList.toggle('active', isMatch);
+      if (isMatch) {
+        btn.closest('.preset-cat-group')?.classList.add('has-active');
+      }
+    });
+  }
+  refreshPresetPreviewText();
 }

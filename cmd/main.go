@@ -100,6 +100,9 @@ func resolveAllPaths(rootDir string, s *config.Settings) {
 	s.Paths.OpenVINODir = config.ResolvePath(rootDir, s.Paths.OpenVINODir)
 	s.Paths.IPAdapterDir = config.ResolvePath(rootDir, s.Paths.IPAdapterDir)
 	s.Paths.LoraDir = config.ResolvePath(rootDir, s.Paths.LoraDir)
+	s.Paths.StyleAnalyzerScript = config.ResolvePath(rootDir, s.Paths.StyleAnalyzerScript)
+	s.Paths.StyleTaxonomyPath = config.ResolvePath(rootDir, s.Paths.StyleTaxonomyPath)
+	s.Paths.StyleCacheDir = config.ResolvePath(rootDir, s.Paths.StyleCacheDir)
 	s.Paths.WorkerScript = config.ResolvePath(rootDir, s.Paths.WorkerScript)
 	s.Paths.OpenVINOWorker = config.ResolvePath(rootDir, s.Paths.OpenVINOWorker)
 	s.Engine.DefaultModel = config.ResolvePath(rootDir, s.Engine.DefaultModel)
@@ -117,6 +120,7 @@ func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
 		Manager:      mgr,
 		Exporter:     studio.NewExporter(settings.Paths.OutputDir, settings.Export),
 		Downloader:   studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.Paths.LoraDir, settings.HuggingFace),
+		Civitai:      studio.NewCivitaiClient(settings.Paths.SafetensorsDir, settings.Paths.LoraDir, settings.Civitai),
 		Styles:       studio.NewStyleStore(settings.Paths.StylesDir),
 		Negatives:    studio.NewNegativeStore(settings.Paths.NegativesDir),
 		Loras:        studio.NewLoraStore(settings.Paths.LoraDir),

@@ -1,4 +1,4 @@
-import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=16';
+import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=21';
 
 let openLightboxHandler = null;
 let requestGalleryLoadHandler = null;

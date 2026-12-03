@@ -10,7 +10,20 @@
     </button>
   </div>
 
-  <form id="generatorForm" class="generator-form">
+  <form id="generatorForm" class="generator-form" novalidate>
+    <div class="gen-tabs-nav" role="tablist" aria-label="Generator sections">
+      <button type="button" id="genTabBtnBasic" class="model-tab-btn active" data-gen-tab="basic" role="tab" aria-selected="true">
+        <span class="tab-icon">✨</span>
+        <span>Prompt &amp; Style</span>
+      </button>
+      <button type="button" id="genTabBtnParams" class="model-tab-btn" data-gen-tab="params" role="tab" aria-selected="false">
+        <span class="tab-icon">🎛️</span>
+        <span>Parameters</span>
+      </button>
+    </div>
+
+    <!-- Tab 1: Prompt & Style -->
+    <div id="genTabBasic" class="gen-tab-content active" role="tabpanel">
     <!-- Prompt Input -->
     <div class="form-group">
       <div class="label-row">
@@ -26,17 +39,23 @@
       >armored dire wolf with broadsword</textarea>
     </div>
 
-    <!-- Style Preset Selector -->
-    <div class="form-group">
-      <label for="presetSelect">Commercial Style Preset</label>
-      <div class="select-wrapper">
-        <select id="presetSelect" name="preset_id">
-          <!-- Populated dynamically via /api/presets -->
-        </select>
+    <!-- Style Preset Selector (Grouped Accordion) -->
+    <div class="form-group" id="presetFormGroup">
+      <label>Commercial Style Preset</label>
+      <input type="hidden" id="presetSelect" name="preset_id" value="">
+      <div id="presetSelectedBar" class="preset-selected-bar" title="Currently selected style preset">
+        <span class="preset-selected-tag">Active</span>
+        <span id="presetSelectedName" class="preset-selected-name">Loading styles...</span>
+      </div>
+      <div id="presetAccordion" class="preset-accordion" role="region" aria-label="Style preset categories">
+        <!-- Populated dynamically via /api/presets -->
       </div>
       <div id="presetSuffixPreview" class="preset-preview-text"></div>
     </div>
+    </div>
 
+    <!-- Tab 2: Parameters (Reference Images, Negative, Canvas, Sampler, Hires, LoRA, ADetailer) -->
+    <div id="genTabParams" class="gen-tab-content" role="tabpanel">
     <!-- Image Reference Conditioning (Style Transfer & Subject/Pet Identity) -->
     <details id="refConditioningDetails" class="accordion-group ref-accordion">
       <summary class="accordion-summary ref-summary">
@@ -71,6 +90,16 @@
             </div>
             <input type="range" id="styleStrengthInput" min="0.20" max="1.40" value="0.90" step="0.05">
           </div>
+
+          <button
+            type="button"
+            id="generateStyleFromRefBtn"
+            class="btn-subtle ref-generate-style-btn hidden"
+            title="Analyze this reference image and create a reusable style preset"
+          >
+            <span class="btn-spinner hidden" id="analyzeStyleSpinner"></span>
+            <span id="analyzeStyleBtnText">✨ Generate Style</span>
+          </button>
         </div>
 
         <!-- 2. Subject / Person / Pet Reference Image -->
@@ -267,12 +296,7 @@
         </div>
       </div>
     </details>
-
-    <!-- Action Button -->
-    <button type="submit" id="generateBtn" class="btn-primary">
-      <span class="btn-spinner hidden" id="genSpinner"></span>
-      <span class="btn-text" id="genBtnText">✨ Generate Artwork</span>
-    </button>
+    </div>
   </form>
 </section>
 {{ end }}

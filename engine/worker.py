@@ -606,7 +606,7 @@ def run_generation_job(
 
         on_step_end = _make_step_callback(req_id, steps, preview_fn)
 
-        with torch.inference_mode():
+        with torch.no_grad():
             result = pipe(
                 **prompt_kwargs,
                 num_inference_steps=steps,

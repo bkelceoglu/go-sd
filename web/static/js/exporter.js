@@ -1,5 +1,5 @@
-import { exportBundle } from './api.js?v=16';
-import { state } from './state.js?v=16';
+import { exportBundle } from './api.js?v=21';
+import { state } from './state.js?v=21';
 
 export function initExporter(onSuccess, onError) {
   const modal = document.getElementById('exportModal');

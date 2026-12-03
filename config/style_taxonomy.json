@@ -1,0 +1,226 @@
+{
+  "model_id": "openai/clip-vit-base-patch32",
+  "default_negative": "worst quality, low quality, blurry, deformed, watermark, text, signature",
+  "categories": {
+    "medium": [
+      {
+        "id": "raw_35mm_photo",
+        "label": "Raw 35mm Photography",
+        "clip_prompt": "raw candid 35mm film photograph, natural photography, real life camera shot",
+        "positive_tags": "raw candid photo, shot on 35mm f/1.4 lens, natural skin texture, photorealistic",
+        "negative_tags": "anime, drawing, painting, illustration, 3d render, cgi, cartoon"
+      },
+      {
+        "id": "cinematic_film",
+        "label": "Cinematic Film Still",
+        "clip_prompt": "cinematic movie film still, dramatic cinema photography, anamorphic lens",
+        "positive_tags": "cinematic film still, anamorphic lens, subtle film grain, movie grading, photorealistic",
+        "negative_tags": "anime, drawing, painting, cartoon, flat vector, 3d render"
+      },
+      {
+        "id": "editorial_portrait",
+        "label": "Editorial Studio Portrait",
+        "clip_prompt": "professional editorial studio portrait photography, fashion magazine photo",
+        "positive_tags": "editorial studio photography, 85mm portrait lens, crisp focus, high fashion photo",
+        "negative_tags": "anime, drawing, painting, illustration, 3d render, cgi, amateur snapshot"
+      },
+      {
+        "id": "vintage_polaroid",
+        "label": "Vintage Analog Film",
+        "clip_prompt": "vintage analog film photo, retro polaroid kodachrome photography, nostalgic grain",
+        "positive_tags": "vintage analog film, kodachrome tones, authentic film grain, retro photography",
+        "negative_tags": "digital 3d render, cgi, anime, vector art, modern glossy look"
+      },
+      {
+        "id": "oil_painting",
+        "label": "Oil Painting",
+        "clip_prompt": "classic oil painting on canvas with visible impasto brushstrokes and painterly texture",
+        "positive_tags": "oil painting on canvas, rich impasto brushwork, traditional fine art, painterly",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, anime, vector illustration"
+      },
+      {
+        "id": "watercolor",
+        "label": "Watercolor Illustration",
+        "clip_prompt": "delicate watercolor painting on cold press textured paper with soft pigment washes",
+        "positive_tags": "watercolor painting, translucent pigment washes, cold press paper texture, soft edges",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, harsh digital lines"
+      },
+      {
+        "id": "ink_lineart",
+        "label": "Ink & Line Art",
+        "clip_prompt": "hand-drawn ink line art illustration with expressive pen hatching and crisp outlines",
+        "positive_tags": "ink illustration, clean hand-drawn linework, cross-hatching, graphic pen art",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, blurry soft painting"
+      },
+      {
+        "id": "digital_concept",
+        "label": "Digital Concept Art",
+        "clip_prompt": "polished digital concept art painting, detailed fantasy or sci-fi illustration",
+        "positive_tags": "digital concept art, detailed painterly illustration, atmospheric depth, sharp focal detail",
+        "negative_tags": "photograph, raw snapshot, rough pencil doodle"
+      },
+      {
+        "id": "anime_cel",
+        "label": "Anime / Manga Cel",
+        "clip_prompt": "2D Japanese anime cel illustration with clean lineart and crisp cel shading",
+        "positive_tags": "2d anime illustration, clean lineart, cel shading, vibrant anime key visual",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, oil painting"
+      },
+      {
+        "id": "octane_3d",
+        "label": "3D Octane / CGI Render",
+        "clip_prompt": "3D CGI octane render with smooth sculpted surfaces, raytraced reflections and studio lighting",
+        "positive_tags": "3d octane render, raytraced reflections, smooth sculpted materials, unreal engine aesthetic",
+        "negative_tags": "2d drawing, watercolor, pencil sketch, flat illustration"
+      },
+      {
+        "id": "wax_crayon",
+        "label": "Wax Crayon & Pastel",
+        "clip_prompt": "handcrafted wax crayon and oil pastel drawing on heavy textured paper",
+        "positive_tags": "wax crayon drawing, oil pastel texture, heavy textured paper, expressive hand strokes",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, smooth digital airbrush"
+      },
+      {
+        "id": "charcoal_sketch",
+        "label": "Charcoal & Graphite Sketch",
+        "clip_prompt": "monochrome charcoal and graphite pencil sketch drawing on paper",
+        "positive_tags": "charcoal and graphite sketch, expressive pencil shading, textured sketch paper",
+        "negative_tags": "photograph, photorealistic, 3d render, cgi, neon digital color"
+      }
+    ],
+    "lighting": [
+      {
+        "id": "natural_soft",
+        "label": "Soft Natural Light",
+        "clip_prompt": "soft natural daylight with gentle diffused shadows",
+        "positive_tags": "soft natural lighting, diffused daylight, balanced shadows"
+      },
+      {
+        "id": "golden_hour",
+        "label": "Warm Golden Hour",
+        "clip_prompt": "warm golden hour sunlight with amber glow and rim lighting",
+        "positive_tags": "golden hour warm light, soft rim lighting, amber glow"
+      },
+      {
+        "id": "chiaroscuro",
+        "label": "Dramatic Low-Key",
+        "clip_prompt": "dramatic chiaroscuro low-key lighting with deep shadows and high contrast",
+        "positive_tags": "dramatic low-key lighting, chiaroscuro contrast, deep shadows"
+      },
+      {
+        "id": "neon_cyber",
+        "label": "Neon Rim Glow",
+        "clip_prompt": "colorful neon rim lighting with glowing magenta and cyan reflections",
+        "positive_tags": "neon rim lighting, atmospheric glow, specular highlights"
+      },
+      {
+        "id": "candle_intimate",
+        "label": "Warm Intimate Candlelight",
+        "clip_prompt": "dim warm intimate candlelight and soft tungsten indoor glow",
+        "positive_tags": "warm tungsten candlelight, dim intimate atmosphere, soft falloff"
+      },
+      {
+        "id": "studio_key",
+        "label": "Crisp Studio Softbox",
+        "clip_prompt": "clean commercial studio softbox lighting with controlled highlights",
+        "positive_tags": "studio softbox lighting, sculpted highlights, clean separation"
+      }
+    ],
+    "palette": [
+      {
+        "id": "warm_earthy",
+        "label": "Warm Earthy Tones",
+        "clip_prompt": "warm earthy color palette with ochre, terracotta, amber and brown tones",
+        "positive_tags": "warm earthy color palette, rich ochre and amber tones"
+      },
+      {
+        "id": "moody_muted",
+        "label": "Moody Desaturated",
+        "clip_prompt": "moody desaturated muted color grading with subtle slate and charcoal tones",
+        "positive_tags": "moody muted palette, subtle filmic desaturation"
+      },
+      {
+        "id": "vibrant_saturated",
+        "label": "Vibrant Rich Colors",
+        "clip_prompt": "vibrant saturated colors with rich chromatic contrast",
+        "positive_tags": "vibrant saturated colors, rich tonal range"
+      },
+      {
+        "id": "pastel_airy",
+        "label": "Soft Pastel",
+        "clip_prompt": "soft airy pastel color palette with gentle luminous tones",
+        "positive_tags": "soft pastel palette, airy luminous colors"
+      },
+      {
+        "id": "monochrome_bw",
+        "label": "Monochrome B&W",
+        "clip_prompt": "high-contrast black and white monochrome tonal palette",
+        "positive_tags": "monochrome black and white, rich grayscale contrast"
+      }
+    ],
+    "texture": [
+      {
+        "id": "film_grain",
+        "label": "Organic Grain & Skin Pores",
+        "clip_prompt": "fine organic film grain and authentic natural micro-texture",
+        "positive_tags": "fine organic grain, authentic micro-texture"
+      },
+      {
+        "id": "canvas_brush",
+        "label": "Canvas & Brush Texture",
+        "clip_prompt": "tactile woven canvas weave and thick physical pigment texture",
+        "positive_tags": "tactile canvas texture, visible physical brushstrokes"
+      },
+      {
+        "id": "paper_grain",
+        "label": "Textured Paper Grain",
+        "clip_prompt": "cold press heavy art paper tooth and fibrous grain texture",
+        "positive_tags": "textured art paper grain, handmade surface feel"
+      },
+      {
+        "id": "clean_gloss",
+        "label": "Clean Smooth Finish",
+        "clip_prompt": "ultra-clean smooth surface finish with sharp crisp edges",
+        "positive_tags": "clean smooth finish, crisp sharp edges"
+      },
+      {
+        "id": "matte_halftone",
+        "label": "Matte Print & Halftone",
+        "clip_prompt": "matte editorial print texture with subtle retro ink bleed",
+        "positive_tags": "matte print finish, subtle vintage ink texture"
+      }
+    ],
+    "framing": [
+      {
+        "id": "shallow_dof",
+        "label": "Shallow Depth of Field",
+        "clip_prompt": "shallow depth of field with creamy out-of-focus background bokeh",
+        "positive_tags": "shallow depth of field, soft background bokeh"
+      },
+      {
+        "id": "wide_environmental",
+        "label": "Wide Environmental Scene",
+        "clip_prompt": "wide environmental framing showing detailed background setting",
+        "positive_tags": "environmental framing, rich spatial depth"
+      },
+      {
+        "id": "intimate_closeup",
+        "label": "Intimate Close-Up",
+        "clip_prompt": "tight intimate close-up composition focused closely on the subject",
+        "positive_tags": "intimate close-up framing, crisp focal plane"
+      },
+      {
+        "id": "centered_isolated",
+        "label": "Clean Centered Subject",
+        "clip_prompt": "centered isolated subject composition against a clean uncluttered backdrop",
+        "positive_tags": "centered balanced composition, uncluttered background"
+      },
+      {
+        "id": "dynamic_angle",
+        "label": "Dynamic Cinematic Angle",
+        "clip_prompt": "dynamic dramatic camera angle with strong perspective lines",
+        "positive_tags": "dynamic perspective framing, cinematic composition"
+      }
+    ]
+  }
+}

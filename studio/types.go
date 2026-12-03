@@ -27,6 +27,7 @@ type ServerDeps struct {
 	Manager      EngineSupervisor
 	Exporter     *Exporter
 	Downloader   *HFDownloader
+	Civitai      *CivitaiClient
 	Styles       *StyleStore
 	Negatives    *NegativeStore
 	Loras        *LoraStore

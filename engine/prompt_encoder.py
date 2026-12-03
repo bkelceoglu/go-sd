@@ -192,7 +192,7 @@ def encode_sdxl_prompts(pipe: Any, prompt: str, negative_prompt: str) -> dict[st
     pos_t2, pos_w2 = _pad_chunk_count(pipe.tokenizer_2, pos_t2, pos_w2, max_chunks)
     neg_t2, neg_w2 = _pad_chunk_count(pipe.tokenizer_2, neg_t2, neg_w2, max_chunks)
 
-    with torch.inference_mode():
+    with torch.no_grad():
         pos_e1, _ = _encode_chunks(pipe.text_encoder, pos_t1, pos_w1, device, False)
         neg_e1, _ = _encode_chunks(pipe.text_encoder, neg_t1, neg_w1, device, False)
         pos_e2, pos_pooled = _encode_chunks(pipe.text_encoder_2, pos_t2, pos_w2, device, True)

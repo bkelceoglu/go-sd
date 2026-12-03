@@ -6,6 +6,16 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 
 ---
 
+## New Features
+
+- **Style-from-Image Generator (`✨ Generate Style`):** Analyze any uploaded Style Reference image locally via zero-shot CLIP (`openai/clip-vit-base-patch32`) against [`config/style_taxonomy.json`](config/style_taxonomy.json) to generate a reusable positive/negative style preset, edit it in a preview modal, and save it to `styles/50_user_styles.json` with instant hot-reload.
+- **Civitai Model & LoRA Browser:** Dedicated **Civitai** tab inside Model Manager to search, filter (`Checkpoint` / `LoRA`, Base Model, Sort, NSFW toggle), and download `.safetensors` checkpoints (`models/Stable-diffusion/`) and LoRAs (`models/Lora/`) with live SSE progress and browser-side API key header authentication (never stored or logged server-side).
+- **Grouped Accordion Style Picker:** Style presets in `styles/` are automatically grouped by filename category into collapsible, color-coded accordions for faster navigation.
+- **Two-Tab Generator & Top-Toolbar Generate Action:** Left panel organized into **✨ Prompt & Style** and **🎛️ Parameters** tabs, with the primary **Generate / Load Model** button positioned at the far right of the center toolbar for one-click access from any tab.
+- **PyTorch Inference Stability Fix:** Switched SDXL inference & prompt encoding from `torch.inference_mode()` to `torch.no_grad()` to prevent PEFT/LoRA `requires_grad` errors across repeated generations.
+
+---
+
 ## Features & Architecture
 
 - **Instant Startup & 100% VRAM Reclamation:** The Go server boots in milliseconds (`<10 MB` RAM) in standby mode; clicking **Unload** shuts down the Python worker completely to reclaim 100% of GPU memory.
@@ -20,7 +30,7 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 - **ADetailer Region Refine (Optional):** Lazy-loaded NudeNet object detection + feathered SDXL inpaint refinement pass (`Faces + Anatomy`, `Faces Only`, or `Anatomy Only`).
 - **Dual IP-Adapter Plus:** Optional Style Reference and Subject/Face Identity image conditioning with automatic temporary file staging and cleanup.
 - **Extensible Presets:** Hot-reloaded style presets (`styles/`) and negative prompt presets (`negatives/`) with Append / Replace UI controls.
-- **Built-in Model Manager & Gallery:** Search HuggingFace Hub and download Checkpoints, LoRAs (`models/Lora/`), or OpenVINO IR packages directly from the UI; browse date-organized outputs, lightbox viewer, and ZIP/CSV export bundles.
+- **Built-in Model Manager & Gallery:** Search **HuggingFace Hub and Civitai** to download Checkpoints, LoRAs (`models/Lora/`), or OpenVINO IR packages directly from the UI; browse date-organized outputs, lightbox viewer, and ZIP/CSV export bundles.
 
 ---
 
@@ -55,7 +65,7 @@ make build
 ### 2. Add Models & Optional LoRAs
 - Place SDXL checkpoints (`.safetensors`) in `models/Stable-diffusion/` (or OpenVINO IR folders in `models/OpenVINO/`).
 - Place SDXL LoRAs (`.safetensors`) in [`models/Lora/`](models/Lora/README.md).
-- *(Alternatively, skip manual downloads and use the built-in **HuggingFace Hub** tab inside Model Manager to download Checkpoints, LoRAs, or OpenVINO packages.)*
+- *(Alternatively, skip manual downloads and use the built-in **HuggingFace Hub** or **Civitai** tabs inside Model Manager to download Checkpoints, LoRAs, or OpenVINO packages.)*
 
 ### 3. Run
 ```bash
@@ -76,7 +86,8 @@ Then open **http://localhost:8080** in your browser and click **Load Model**.
 
 Runtime settings, limits, HuggingFace Hub options, and export templates live in [`config/settings.json`](config/settings.json):
 
-- [`styles/`](styles/README.md) — Hot-reloaded positive/negative style presets (`.json` / `.ini`)
+- [`styles/`](styles/README.md) — Hot-reloaded positive/negative style presets (`.json` / `.ini`; custom saved styles live locally in `styles/50_user_styles.json`, gitignored)
+- [`config/style_taxonomy.json`](config/style_taxonomy.json) — Editable CLIP zero-shot taxonomy used by the Style-from-Image analyzer
 - [`negatives/`](negatives/README.md) — Modular negative prompt presets (`.json` / `.ini`)
 - [`models/Lora/`](models/Lora/README.md) — LoRA weights and auto-match catalog (`models/Lora/catalog.json`, auto-updated for Hub downloads without overwriting curated rules)
 
@@ -98,7 +109,7 @@ Runtime settings, limits, HuggingFace Hub options, and export templates live in 
 Browser (Web UI) ──HTTP/SSE──▶ Go Server (cmd + studio) ──stdin/stdout JSON──▶ Python Worker (engine/worker.py)
 ```
 
-Go handles the web UI, preset/LoRA resolution, HuggingFace downloads, reference staging/cleanup, gallery, and ZIP exports; Python runs only when a model is actively loaded for inference.
+Go handles the web UI, preset/LoRA resolution, HuggingFace & Civitai downloads, reference staging/cleanup, gallery, and ZIP exports; Python runs only when a model is actively loaded for inference or local CLIP style analysis.
 
 ---
 
