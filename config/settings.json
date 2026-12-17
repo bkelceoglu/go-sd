@@ -30,6 +30,7 @@
     "openvino_dir": "models/OpenVINO",
     "ip_adapter_dir": "models/IP-Adapter",
     "lora_dir": "models/Lora",
+    "controlnet_dir": "models/ControlNet",
     "style_analyzer_script": "engine/style_analyzer.py",
     "style_taxonomy_path": "config/style_taxonomy.json",
     "style_cache_dir": "models/Style-Analyzer",
@@ -72,6 +73,24 @@
       "confirm_multiplier": 1.45,
       "confirm_min_images": 3
     }
+  },
+  "controlnet": {
+    "default_scale": 0.75,
+    "default_end": 0.85,
+    "models": [
+      {
+        "id": "canny_small",
+        "label": "Canny Small (~330 MB — Fast / Low VRAM)",
+        "repo_id": "diffusers/controlnet-canny-sdxl-1.0-small",
+        "size_label": "330 MB"
+      },
+      {
+        "id": "canny_full",
+        "label": "Canny Full (~2.5 GB — High Precision)",
+        "repo_id": "diffusers/controlnet-canny-sdxl-1.0",
+        "size_label": "2.5 GB"
+      }
+    ]
   },
   "huggingface": {
     "base_url": "https://huggingface.co",

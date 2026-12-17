@@ -48,6 +48,7 @@ def feather_mask(mask: Image.Image, blur_radius: int = 10) -> Image.Image:
 
 
 _LAMA_INSTANCE: Any = None
+_CN_CACHE: dict[str, Any] = {"repo_id": None, "model": None}
 
 
 def _get_lama_model(lama_factory: Any = None) -> Any:
@@ -65,6 +66,39 @@ def _get_lama_model(lama_factory: Any = None) -> Any:
     return _LAMA_INSTANCE
 
 
+def _get_controlnet_model(repo_id: str, cache_dir: str, dtype: Any, device: Any, controlnet_factory: Any = None) -> Any:
+    if controlnet_factory is not None:
+        return controlnet_factory(repo_id)
+    if _CN_CACHE["repo_id"] == repo_id and _CN_CACHE["model"] is not None:
+        return _CN_CACHE["model"]
+    from diffusers import ControlNetModel
+
+    kwargs = {"torch_dtype": dtype}
+    if cache_dir:
+        kwargs["cache_dir"] = cache_dir
+    model = ControlNetModel.from_pretrained(repo_id, **kwargs).to(device)
+    _CN_CACHE["repo_id"] = repo_id
+    _CN_CACHE["model"] = model
+    return model
+
+
+def extract_control_map(src: Image.Image, preprocessor: str = "canny") -> Image.Image:
+    """Convert a sketch or reference image into a black-background white-line ControlNet map."""
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(np.array(src.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    mode = (preprocessor or "canny").strip().lower()
+    if mode == "sketch_invert":
+        inv = 255 - gray
+        _, clean = cv2.threshold(inv, 24, 255, cv2.THRESH_TOZERO)
+        rgb = cv2.cvtColor(clean, cv2.COLOR_GRAY2RGB)
+        return Image.fromarray(rgb)
+
+    edges = cv2.Canny(gray, 80, 180)
+    return Image.fromarray(cv2.cvtColor(edges, cv2.COLOR_GRAY2RGB))
+
+
 def run_edit_pass(
     pipe: Any,
     req: dict,
@@ -76,8 +110,9 @@ def run_edit_pass(
     inpaint_factory: Any = None,
     img2img_factory: Any = None,
     lama_factory: Any = None,
+    controlnet_factory: Any = None,
 ) -> tuple[Image.Image, int, int]:
-    """Execute LaMa object removal, masked inpaint, or full-image img2img edit."""
+    """Execute LaMa object removal, ControlNet sketch-to-art, masked inpaint, or img2img."""
     source_path = (req.get("edit_source_path") or "").strip()
     if not source_path:
         raise ValueError("edit_source_path is required")
@@ -87,6 +122,12 @@ def run_edit_pass(
     denoise = max(0.15, min(0.98, float(req.get("edit_denoise") or 0.65)))
     steps = max(4, min(100, int(req.get("steps") or 24)))
     cfg_scale = float(req.get("cfg_scale") or 6.5)
+
+    if mode == "controlnet":
+        return _run_controlnet_edit(
+            pipe, src, req, prompt_kwargs, steps, cfg_scale,
+            preview_fn, generator, req_id, make_callback_fn, controlnet_factory,
+        )
 
     if mode == "img2img":
         return _run_full_img2img(
@@ -139,6 +180,79 @@ def _prefill_masked_region(img: Image.Image, mask: Image.Image) -> Image.Image:
     except Exception:
         blurred = img.filter(ImageFilter.GaussianBlur(radius=24))
         return Image.composite(blurred, img, mask.convert("L"))
+
+
+def _wrap_xpu_safe_scheduler(scheduler: Any):
+    """Avoid Intel XPU `(timesteps == t).nonzero()` returning empty in diffusers schedulers."""
+    orig_fn = getattr(scheduler, "index_for_timestep", None)
+    if orig_fn is None:
+        return lambda: None
+
+    def safe_index_for_timestep(timestep: Any, schedule_timesteps: Any = None) -> int:
+        st = schedule_timesteps if schedule_timesteps is not None else scheduler.timesteps
+        t_cpu = timestep.detach().cpu() if hasattr(timestep, "detach") else timestep
+        st_cpu = st.detach().cpu() if hasattr(st, "detach") else st
+        return orig_fn(t_cpu, st_cpu)
+
+    scheduler.index_for_timestep = safe_index_for_timestep
+    return lambda: setattr(scheduler, "index_for_timestep", orig_fn)
+
+
+def _run_controlnet_edit(
+    pipe: Any,
+    src: Image.Image,
+    req: dict,
+    prompt_kwargs: dict,
+    steps: int,
+    cfg_scale: float,
+    preview_fn: Any,
+    generator: Any,
+    req_id: str,
+    make_callback_fn: Any,
+    controlnet_factory: Any,
+) -> tuple[Image.Image, int, int]:
+    repo_id = (req.get("controlnet_repo_id") or "diffusers/controlnet-canny-sdxl-1.0-small").strip()
+    cache_dir = (req.get("controlnet_cache_dir") or "").strip()
+    preprocessor = (req.get("controlnet_preprocessor") or "canny").strip().lower()
+    cn_scale = max(0.1, min(1.5, float(req.get("controlnet_scale") or 0.75)))
+    cn_end = max(0.2, min(1.0, float(req.get("controlnet_end") or 0.85)))
+
+    target_w, target_h = align_dims(src.width, src.height, max_side=max(src.width, src.height, 1024))
+    control_map = extract_control_map(src, preprocessor=preprocessor)
+    if control_map.size != (target_w, target_h):
+        control_map = control_map.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    if callable(controlnet_factory):
+        cn_pipe = controlnet_factory(pipe, repo_id)
+    else:
+        from diffusers import StableDiffusionXLControlNetPipeline
+
+        cn_dtype = pipe.unet.dtype if hasattr(pipe, "unet") else pipe.dtype
+        cn_device = pipe.unet.device if hasattr(pipe, "unet") else pipe.device
+        cn_model = _get_controlnet_model(repo_id, cache_dir, cn_dtype, cn_device)
+        cn_pipe = StableDiffusionXLControlNetPipeline.from_pipe(pipe, controlnet=cn_model)
+
+    cb = make_callback_fn(req_id, steps, preview_fn, f"ControlNet ({preprocessor})...")
+    restore_scheduler = _wrap_xpu_safe_scheduler(getattr(cn_pipe, "scheduler", None))
+    try:
+        out = cn_pipe(
+            **prompt_kwargs,
+            image=control_map,
+            width=target_w,
+            height=target_h,
+            num_inference_steps=steps,
+            guidance_scale=cfg_scale,
+            controlnet_conditioning_scale=cn_scale,
+            control_guidance_end=cn_end,
+            generator=generator,
+            callback_on_step_end=cb,
+            callback_on_step_end_tensor_inputs=["latents"],
+        ).images[0]
+    finally:
+        restore_scheduler()
+    if out.size != src.size:
+        out = out.resize(src.size, Image.Resampling.LANCZOS)
+    return out, src.width, src.height
 
 
 def _run_lama_erase(

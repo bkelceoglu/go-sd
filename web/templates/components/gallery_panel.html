@@ -73,16 +73,19 @@
   <!-- TAB 3: IMAGE EDIT WORKSPACE                  -->
   <!-- ============================================ -->
   <div id="editPane" class="center-tab-pane hidden">
+    <input type="file" id="editUploadSketchInput" accept="image/*" class="hidden">
     <div id="emptyEditState" class="empty-state">
       <div class="empty-icon">✏️</div>
       <h3 class="empty-title">No Image Selected for Editing</h3>
-      <p class="empty-desc">Right-click any artwork in <strong>Studio Session</strong> or <strong>Gallery</strong> (or click its <strong>Edit</strong> button) to load it here.</p>
+      <p class="empty-desc">Right-click any artwork in <strong>Studio Session</strong> or <strong>Gallery</strong>, or upload a pencil sketch from your computer.</p>
+      <button type="button" id="editEmptyUploadBtn" class="btn-accent" style="margin-top: 10px;">📁 Upload Sketch / Image</button>
     </div>
 
     <div id="editWorkspace" class="edit-workspace hidden">
       <div class="edit-stage-col">
         <div class="edit-canvas-toolbar">
           <div class="edit-tool-group">
+            <button type="button" id="editUploadSketchBtn" class="btn-subtle" title="Upload a new sketch or image">📁 Upload</button>
             <button type="button" id="editToolBrush" class="btn-subtle active" title="Paint area to edit with prompt">🖌️ Brush</button>
             <button type="button" id="editToolObjectErase" class="btn-subtle" title="Paint object to remove from image">🪄 Object Eraser</button>
             <button type="button" id="editToolErase" class="btn-subtle" title="Erase painted red mask">🧽 Mask Eraser</button>
@@ -123,8 +126,32 @@
           <select id="editModeSelect" class="form-select">
             <option value="inpaint">Masked Inpaint (Edit Painted Area)</option>
             <option value="erase_object">🪄 Object Eraser (Remove Painted Area)</option>
+            <option value="controlnet">✏️ ControlNet Sketch → Ink (Preserve Lines)</option>
             <option value="img2img">Full Img2Img (Overall Tone / Lighting)</option>
           </select>
+        </div>
+
+        <div class="form-group hidden" id="editControlNetGroup">
+          <label class="form-label" for="editControlNetModelSelect">ControlNet Model</label>
+          <select id="editControlNetModelSelect" class="form-select"></select>
+
+          <label class="form-label" for="editControlNetPreprocSelect" style="margin-top: 8px;">Line Extraction</label>
+          <select id="editControlNetPreprocSelect" class="form-select">
+            <option value="sketch_invert">Pencil / Sketch Invert (Karakalem)</option>
+            <option value="canny">Canny Edge (Photo / Complex)</option>
+          </select>
+
+          <div class="range-header" style="margin-top: 8px;">
+            <label class="form-label" for="editControlNetScaleSlider">ControlNet Weight</label>
+            <span class="range-val" id="editControlNetScaleVal">0.75</span>
+          </div>
+          <input type="range" id="editControlNetScaleSlider" min="0.20" max="1.20" step="0.05" value="0.75">
+
+          <div class="range-header" style="margin-top: 8px;">
+            <label class="form-label" for="editControlNetEndSlider">Guidance End</label>
+            <span class="range-val" id="editControlNetEndVal">0.85</span>
+          </div>
+          <input type="range" id="editControlNetEndSlider" min="0.30" max="1.00" step="0.05" value="0.85">
         </div>
 
         <div class="form-group" id="editInpaintAreaGroup">
@@ -145,7 +172,7 @@
           <textarea id="editNegativeInput" class="form-textarea" rows="2" placeholder="blurry, distorted, low quality..."></textarea>
         </div>
 
-        <div class="form-group">
+        <div class="form-group" id="editDenoiseGroup">
           <div class="range-header">
             <label class="form-label" for="editDenoiseSlider">Denoise Strength</label>
             <span class="range-val" id="editDenoiseVal">0.65</span>

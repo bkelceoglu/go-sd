@@ -31,9 +31,10 @@ type ServerDeps struct {
 	Styles       *StyleStore
 	Negatives    *NegativeStore
 	Loras        *LoraStore
-	ServerCfg    config.Server
-	PathsCfg     config.Paths
-	IPAdapterCfg config.IPAdapter
+	ServerCfg     config.Server
+	PathsCfg      config.Paths
+	IPAdapterCfg  config.IPAdapter
+	ControlNetCfg config.ControlNet
 }
 
 // StyleImageInput represents one uploaded style reference image with its relative blend weight.
@@ -145,20 +146,26 @@ type DeleteGalleryRequest struct {
 
 // EditImageRequest holds parameters for editing an existing output image without overwriting it.
 type EditImageRequest struct {
-	SourceFilename string  `json:"source_filename"`
-	PresetID       string  `json:"preset_id,omitempty"`
-	Prompt         string  `json:"prompt"`
-	NegativePrompt string  `json:"negative_prompt,omitempty"`
-	Mode           string  `json:"mode,omitempty"`         // "inpaint" | "img2img"
-	InpaintArea    string  `json:"inpaint_area,omitempty"` // "only_masked" | "whole_picture"
-	Denoise        float64 `json:"denoise,omitempty"`
-	Padding        int     `json:"padding,omitempty"`
-	MaskBlur       int     `json:"mask_blur,omitempty"`
-	Steps          int     `json:"steps,omitempty"`
-	CFGScale       float64 `json:"cfg_scale,omitempty"`
-	Seed           int64   `json:"seed,omitempty"`
-	Scheduler      string  `json:"scheduler,omitempty"`
-	MaskDataURL    string  `json:"mask_data_url,omitempty"`
+	SourceFilename         string  `json:"source_filename"`
+	PresetID               string  `json:"preset_id,omitempty"`
+	Prompt                 string  `json:"prompt"`
+	NegativePrompt         string  `json:"negative_prompt,omitempty"`
+	Mode                   string  `json:"mode,omitempty"`         // "inpaint" | "erase_object" | "img2img" | "controlnet"
+	InpaintArea            string  `json:"inpaint_area,omitempty"` // "only_masked" | "whole_picture"
+	Denoise                float64 `json:"denoise,omitempty"`
+	Padding                int     `json:"padding,omitempty"`
+	MaskBlur               int     `json:"mask_blur,omitempty"`
+	Steps                  int     `json:"steps,omitempty"`
+	CFGScale               float64 `json:"cfg_scale,omitempty"`
+	Seed                   int64   `json:"seed,omitempty"`
+	Scheduler              string  `json:"scheduler,omitempty"`
+	MaskDataURL            string  `json:"mask_data_url,omitempty"`
+	LoraID                 string  `json:"lora_id,omitempty"`
+	LoraWeight             float64 `json:"lora_weight,omitempty"`
+	ControlNetModelID      string  `json:"controlnet_model_id,omitempty"`
+	ControlNetScale        float64 `json:"controlnet_scale,omitempty"`
+	ControlNetEnd          float64 `json:"controlnet_end,omitempty"`
+	ControlNetPreprocessor string  `json:"controlnet_preprocessor,omitempty"`
 }
 
 // ReferenceConfigResponse exposes externalized reference limits and cost parameters to the UI.

@@ -1,4 +1,4 @@
-import { editArtStream, fetchEditHistory } from './api.js?v=27';
+import { editArtStream, fetchEditConfig, fetchEditHistory, uploadEditImage } from './api.js?v=27';
 import { state } from './state.js?v=27';
 
 let activeEditImage = null;
@@ -26,7 +26,29 @@ export function initImageEditor(showToast, onEditComplete) {
   const denoiseVal = document.getElementById('editDenoiseVal');
   const modeSelect = document.getElementById('editModeSelect');
   const inpaintAreaGroup = document.getElementById('editInpaintAreaGroup');
+  const controlNetGroup = document.getElementById('editControlNetGroup');
+  const denoiseGroup = document.getElementById('editDenoiseGroup');
+  const cnScaleSlider = document.getElementById('editControlNetScaleSlider');
+  const cnScaleVal = document.getElementById('editControlNetScaleVal');
+  const cnEndSlider = document.getElementById('editControlNetEndSlider');
+  const cnEndVal = document.getElementById('editControlNetEndVal');
   const applyBtn = document.getElementById('applyEditBtn');
+  const uploadInput = document.getElementById('editUploadSketchInput');
+  const emptyUploadBtn = document.getElementById('editEmptyUploadBtn');
+  const toolbarUploadBtn = document.getElementById('editUploadSketchBtn');
+
+  emptyUploadBtn?.addEventListener('click', () => uploadInput?.click());
+  toolbarUploadBtn?.addEventListener('click', () => uploadInput?.click());
+  uploadInput?.addEventListener('change', handleSketchFileSelected);
+
+  cnScaleSlider?.addEventListener('input', () => {
+    if (cnScaleVal) cnScaleVal.textContent = Number(cnScaleSlider.value).toFixed(2);
+  });
+  cnEndSlider?.addEventListener('input', () => {
+    if (cnEndVal) cnEndVal.textContent = Number(cnEndSlider.value).toFixed(2);
+  });
+
+  populateControlNetConfig();
 
   brushBtn?.addEventListener('click', () => {
     setBrushTool('brush');
@@ -66,13 +88,19 @@ export function initImageEditor(showToast, onEditComplete) {
   modeSelect?.addEventListener('change', () => {
     const mode = modeSelect.value;
     const usesMask = mode === 'inpaint' || mode === 'erase_object';
+    const isControlNet = mode === 'controlnet';
     inpaintAreaGroup?.classList.toggle('hidden', !usesMask);
     document.getElementById('editMaskCanvas')?.classList.toggle('hidden', !usesMask);
+    controlNetGroup?.classList.toggle('hidden', !isControlNet);
+    denoiseGroup?.classList.toggle('hidden', isControlNet);
+
     const promptEl = document.getElementById('editPromptInput');
     if (mode === 'erase_object') {
       if (denoiseSlider) denoiseSlider.value = '0.85';
       if (denoiseVal) denoiseVal.textContent = '0.85';
       if (promptEl) promptEl.placeholder = 'Optional: describe background behind removed object (leave empty for auto-fill)...';
+    } else if (isControlNet) {
+      if (promptEl) promptEl.placeholder = 'Describe the inked artwork & trigger word (e.g., comic_ink_style, finished black and white ink comic art, dramatic crosshatching)...';
     } else if (promptEl) {
       promptEl.placeholder = 'Describe what should appear or change (e.g., curly hair updo, ornate steel battleaxe, soft bokeh background)...';
     }
@@ -80,6 +108,54 @@ export function initImageEditor(showToast, onEditComplete) {
 
   bindCanvasDrawing();
   applyBtn?.addEventListener('click', handleApplyEdit);
+}
+
+async function populateControlNetConfig() {
+  const select = document.getElementById('editControlNetModelSelect');
+  if (!select) return;
+  try {
+    const cfg = await fetchEditConfig();
+    const models = cfg?.models || [];
+    select.innerHTML = '';
+    models.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label || m.id;
+      select.appendChild(opt);
+    });
+    const scaleSlider = document.getElementById('editControlNetScaleSlider');
+    const scaleVal = document.getElementById('editControlNetScaleVal');
+    if (cfg?.default_scale && scaleSlider) {
+      scaleSlider.value = String(cfg.default_scale);
+      if (scaleVal) scaleVal.textContent = Number(cfg.default_scale).toFixed(2);
+    }
+    const endSlider = document.getElementById('editControlNetEndSlider');
+    const endVal = document.getElementById('editControlNetEndVal');
+    if (cfg?.default_end && endSlider) {
+      endSlider.value = String(cfg.default_end);
+      if (endVal) endVal.textContent = Number(cfg.default_end).toFixed(2);
+    }
+  } catch (err) {
+    console.warn('ControlNet config load failed:', err);
+  }
+}
+
+async function handleSketchFileSelected(e) {
+  const file = e.target?.files?.[0];
+  if (!file) return;
+  e.target.value = '';
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const uploaded = await uploadEditImage(reader.result, file.name);
+      await loadImageIntoEditor(uploaded);
+      showToastFn(`Loaded sketch: ${file.name}`, 'success', 4000);
+      if (onEditCompleteCallback) await onEditCompleteCallback(uploaded);
+    } catch (err) {
+      showToastFn(err.message || 'Failed to upload sketch', 'error', 6000);
+    }
+  };
+  reader.readAsDataURL(file);
 }
 
 export async function loadImageIntoEditor(img) {
@@ -335,6 +411,8 @@ async function handleApplyEdit() {
   const payload = {
     source_filename: activeEditImage.filename,
     preset_id: document.getElementById('presetSelect')?.value || 'raw_custom',
+    lora_id: document.getElementById('loraSelect')?.value || 'none',
+    lora_weight: Number(document.getElementById('loraWeightInput')?.value || 0.7),
     prompt,
     negative_prompt: (document.getElementById('editNegativeInput')?.value || '').trim(),
     mode,
@@ -343,6 +421,10 @@ async function handleApplyEdit() {
     steps: Number(document.getElementById('editStepsInput')?.value || 24),
     cfg_scale: Number(document.getElementById('editCfgInput')?.value || 6.5),
     mask_data_url: maskDataURL,
+    controlnet_model_id: document.getElementById('editControlNetModelSelect')?.value || '',
+    controlnet_preprocessor: document.getElementById('editControlNetPreprocSelect')?.value || 'sketch_invert',
+    controlnet_scale: Number(document.getElementById('editControlNetScaleSlider')?.value || 0.75),
+    controlnet_end: Number(document.getElementById('editControlNetEndSlider')?.value || 0.85),
     seed: -1
   };
 

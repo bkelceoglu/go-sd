@@ -777,11 +777,20 @@ def run_generation_job(
             "height": out_h,
         })
     except Exception as exc:
+        import traceback
+
+        tb_lines = traceback.format_exc().strip().splitlines()
+        traceback.print_exc(file=sys.stderr)
+        loc = ""
+        for line in reversed(tb_lines):
+            if line.strip().startswith("File "):
+                loc = f" ({line.strip()})"
+                break
         flush_device_cache(target_device)
         emit_json({
             "id": req_id,
             "status": "error",
-            "error": str(exc),
+            "error": f"{exc}{loc}",
             "elapsed_seconds": round(time.time() - t0, 2),
         })
 

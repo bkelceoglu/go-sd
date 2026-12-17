@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/bkelceoglu/go-sd/config"
 	"github.com/bkelceoglu/go-sd/engine"
 )
 
@@ -144,6 +146,91 @@ func stageMaskDataURL(dataURL string, maxUploadMB int) (maskPath string, cleanup
 	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
 }
 
+func (s *Server) handleEditConfig(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.controlNetCfg)
+}
+
+func (s *Server) handleEditUpload(w http.ResponseWriter, r *http.Request) {
+	maxMB := cmp.Or(s.ipAdapterCfg.MaxUploadMB, 15)
+	r.Body = http.MaxBytesReader(w, r.Body, int64(maxMB+2)*1024*1024)
+
+	var req struct {
+		DataURL  string `json:"data_url"`
+		Filename string `json:"filename"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image upload payload")
+		return
+	}
+	raw, ext, err := decodeUploadedImageDataURL(req.DataURL, req.Filename, maxMB)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dateFolder, targetDir, err := s.todayDateFolder()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create date folder")
+		return
+	}
+	baseName := fmt.Sprintf("sketch_%d%s", time.Now().UnixNano()/1000, ext)
+	fullPath := filepath.Join(targetDir, baseName)
+	if err := os.WriteFile(fullPath, raw, 0644); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save uploaded image")
+		return
+	}
+	relSlash := path.Join(dateFolder, baseName)
+	width, height := s.readImageDimensions(fullPath)
+	writeJSON(w, http.StatusOK, GeneratedImage{
+		ID:         relSlash,
+		Filename:   relSlash,
+		DateFolder: dateFolder,
+		URL:        "/output/" + relSlash,
+		Prompt:     strings.TrimSuffix(filepath.Base(cmp.Or(req.Filename, baseName)), ext),
+		Width:      width,
+		Height:     height,
+		CreatedAt:  time.Now(),
+	})
+}
+
+func decodeUploadedImageDataURL(dataURL, origName string, maxMB int) ([]byte, string, error) {
+	trimmed := strings.TrimSpace(dataURL)
+	if trimmed == "" {
+		return nil, "", errors.New("image data is required")
+	}
+	header, payload, found := strings.Cut(trimmed, ",")
+	if !found {
+		payload = trimmed
+	}
+	decoded, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, "", errors.New("invalid base64 image encoding")
+	}
+	if len(decoded) > max(1, maxMB)*1024*1024 {
+		return nil, "", errors.New("uploaded image exceeds size limit")
+	}
+	ext := strings.ToLower(filepath.Ext(origName))
+	if strings.Contains(header, "image/png") {
+		ext = ".png"
+	} else if strings.Contains(header, "image/webp") {
+		ext = ".webp"
+	} else if ext != ".png" && ext != ".webp" && ext != ".jpeg" && ext != ".jpg" {
+		ext = ".jpg"
+	}
+	return decoded, ext, nil
+}
+
+func (s *Server) resolveControlNetModel(modelID string) config.ControlNetModel {
+	for _, m := range s.controlNetCfg.Models {
+		if m.ID == modelID {
+			return m
+		}
+	}
+	if len(s.controlNetCfg.Models) > 0 {
+		return s.controlNetCfg.Models[0]
+	}
+	return config.DefaultControlNet().Models[0]
+}
+
 func (s *Server) handleEditHistory(w http.ResponseWriter, r *http.Request) {
 	file := r.URL.Query().Get("file")
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -212,23 +299,51 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	finalPos, finalNeg := s.composePrompts(rawPrompt, req.PresetID, rawNeg, false)
 
+	var loraPath string
+	var loraWeight float64
+	if s.loras != nil && engineMode != "lama" {
+		var triggers string
+		loraPath, loraWeight, triggers = s.loras.Resolve(req.LoraID, req.PresetID, rawPrompt, req.LoraWeight)
+		if triggers != "" {
+			finalPos = strings.TrimSpace(triggers + ", " + finalPos)
+		}
+	}
+
+	var cnRepoID, cnCacheDir, cnPreproc string
+	var cnScale, cnEnd float64
+	if engineMode == "controlnet" {
+		cnModel := s.resolveControlNetModel(req.ControlNetModelID)
+		cnRepoID = cnModel.RepoID
+		cnCacheDir = s.pathsCfg.ControlNetDir
+		cnScale = cmp.Or(req.ControlNetScale, s.controlNetCfg.DefaultScale, 0.75)
+		cnEnd = cmp.Or(req.ControlNetEnd, s.controlNetCfg.DefaultEnd, 0.85)
+		cnPreproc = cmp.Or(strings.TrimSpace(req.ControlNetPreprocessor), "sketch_invert")
+	}
+
 	jobReq := engine.JobRequest{
-		Command:         "edit",
-		Prompt:          finalPos,
-		NegativePrompt:  finalNeg,
-		Steps:           cmp.Or(req.Steps, 24),
-		CFGScale:        cmp.Or(req.CFGScale, 6.5),
-		Seed:            req.Seed,
-		Scheduler:       cmp.Or(req.Scheduler, "euler_a"),
-		OutputPath:      targetFull,
-		EditSourcePath:  filepath.Join(s.pathsCfg.OutputDir, filepath.FromSlash(cleanSrc)),
-		EditMaskPath:    maskPath,
-		EditMode:        engineMode,
-		EditInpaintArea: cmp.Or(strings.TrimSpace(req.InpaintArea), "only_masked"),
-		EditDenoise:     cmp.Or(req.Denoise, defaultDenoise),
-		EditPadding:     cmp.Or(req.Padding, defaultPadding),
-		EditMaskBlur:    cmp.Or(req.MaskBlur, 10),
-		EditFillMasked:  fillMasked,
+		Command:                "edit",
+		Prompt:                 finalPos,
+		NegativePrompt:         finalNeg,
+		Steps:                  cmp.Or(req.Steps, 24),
+		CFGScale:               cmp.Or(req.CFGScale, 6.5),
+		Seed:                   req.Seed,
+		Scheduler:              cmp.Or(req.Scheduler, "euler_a"),
+		LoraPath:               loraPath,
+		LoraWeight:             loraWeight,
+		OutputPath:             targetFull,
+		EditSourcePath:         filepath.Join(s.pathsCfg.OutputDir, filepath.FromSlash(cleanSrc)),
+		EditMaskPath:           maskPath,
+		EditMode:               engineMode,
+		EditInpaintArea:        cmp.Or(strings.TrimSpace(req.InpaintArea), "only_masked"),
+		EditDenoise:            cmp.Or(req.Denoise, defaultDenoise),
+		EditPadding:            cmp.Or(req.Padding, defaultPadding),
+		EditMaskBlur:           cmp.Or(req.MaskBlur, 10),
+		EditFillMasked:         fillMasked,
+		ControlNetRepoID:       cnRepoID,
+		ControlNetCacheDir:     cnCacheDir,
+		ControlNetScale:        cnScale,
+		ControlNetEnd:          cnEnd,
+		ControlNetPreprocessor: cnPreproc,
 	}
 
 	res, err := s.manager.GenerateWithProgress(r.Context(), jobReq, func(prog engine.JobProgress) {

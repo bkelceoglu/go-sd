@@ -41,10 +41,11 @@ type Server struct {
 	styles       *StyleStore
 	negatives    *NegativeStore
 	loras        *LoraStore
-	serverCfg    config.Server
-	pathsCfg     config.Paths
-	ipAdapterCfg config.IPAdapter
-	tmpl         *template.Template
+	serverCfg     config.Server
+	pathsCfg      config.Paths
+	ipAdapterCfg  config.IPAdapter
+	controlNetCfg config.ControlNet
+	tmpl          *template.Template
 }
 
 // NewServer initializes a Studio HTTP server from externalized dependencies.
@@ -53,18 +54,23 @@ func NewServer(deps ServerDeps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	cnCfg := deps.ControlNetCfg
+	if len(cnCfg.Models) == 0 {
+		cnCfg = config.DefaultControlNet()
+	}
 	return &Server{
-		manager:      deps.Manager,
-		exporter:     deps.Exporter,
-		downloader:   deps.Downloader,
-		civitai:      deps.Civitai,
-		styles:       deps.Styles,
-		negatives:    deps.Negatives,
-		loras:        deps.Loras,
-		serverCfg:    deps.ServerCfg,
-		pathsCfg:     deps.PathsCfg,
-		ipAdapterCfg: deps.IPAdapterCfg,
-		tmpl:         tmpl,
+		manager:       deps.Manager,
+		exporter:      deps.Exporter,
+		downloader:    deps.Downloader,
+		civitai:       deps.Civitai,
+		styles:        deps.Styles,
+		negatives:     deps.Negatives,
+		loras:         deps.Loras,
+		serverCfg:     deps.ServerCfg,
+		pathsCfg:      deps.PathsCfg,
+		ipAdapterCfg:  deps.IPAdapterCfg,
+		controlNetCfg: cnCfg,
+		tmpl:          tmpl,
 	}, nil
 }
 
@@ -106,6 +112,8 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/gallery", s.handleGalleryDelete)
 	mux.HandleFunc("POST /api/generate", s.handleGenerate)
 	mux.HandleFunc("POST /api/edit", s.handleEdit)
+	mux.HandleFunc("GET /api/edit/config", s.handleEditConfig)
+	mux.HandleFunc("POST /api/edit/upload", s.handleEditUpload)
 	mux.HandleFunc("GET /api/edit/history", s.handleEditHistory)
 	mux.HandleFunc("POST /api/export", s.handleExport)
 }

@@ -124,9 +124,10 @@ func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
 		Styles:       studio.NewStyleStore(settings.Paths.StylesDir),
 		Negatives:    studio.NewNegativeStore(settings.Paths.NegativesDir),
 		Loras:        studio.NewLoraStore(settings.Paths.LoraDir),
-		ServerCfg:    settings.Server,
-		PathsCfg:     settings.Paths,
-		IPAdapterCfg: settings.IPAdapter,
+		ServerCfg:     settings.Server,
+		PathsCfg:      settings.Paths,
+		IPAdapterCfg:  settings.IPAdapter,
+		ControlNetCfg: settings.ControlNet,
 	})
 	if err != nil {
 		return fmt.Errorf("initializing studio server: %w", err)

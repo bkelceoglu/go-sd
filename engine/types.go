@@ -67,9 +67,14 @@ type JobRequest struct {
 	EditInpaintArea  string           `json:"edit_inpaint_area,omitempty"`
 	EditDenoise      float64          `json:"edit_denoise,omitzero"`
 	EditPadding      int              `json:"edit_padding,omitzero"`
-	EditMaskBlur     int              `json:"edit_mask_blur,omitzero"`
-	EditFillMasked   bool             `json:"edit_fill_masked,omitempty"`
-	Command          string           `json:"command,omitempty"`
+	EditMaskBlur           int              `json:"edit_mask_blur,omitzero"`
+	EditFillMasked         bool             `json:"edit_fill_masked,omitempty"`
+	ControlNetRepoID       string           `json:"controlnet_repo_id,omitempty"`
+	ControlNetCacheDir     string           `json:"controlnet_cache_dir,omitempty"`
+	ControlNetScale        float64          `json:"controlnet_scale,omitzero"`
+	ControlNetEnd          float64          `json:"controlnet_end,omitzero"`
+	ControlNetPreprocessor string           `json:"controlnet_preprocessor,omitempty"`
+	Command                string           `json:"command,omitempty"`
 }
 
 // JobResult represents the completion or error payload returned by the worker.

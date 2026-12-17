@@ -191,6 +191,25 @@ export async function fetchEditHistory(filename) {
   return data.history || [];
 }
 
+export async function fetchEditConfig() {
+  const res = await fetch('/api/edit/config');
+  if (!res.ok) throw new Error('Failed to fetch edit config');
+  return res.json();
+}
+
+export async function uploadEditImage(dataURL, filename) {
+  const res = await fetch('/api/edit/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data_url: dataURL, filename })
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'Failed to upload image');
+  }
+  return res.json();
+}
+
 export async function deleteGalleryImages(filenames) {
   const res = await fetch('/api/gallery/delete', {
     method: 'POST',

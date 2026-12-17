@@ -15,6 +15,7 @@ type Settings struct {
 	Paths       Paths       `json:"paths"`
 	Engine      Engine      `json:"engine"`
 	IPAdapter   IPAdapter   `json:"ip_adapter"`
+	ControlNet  ControlNet  `json:"controlnet"`
 	HuggingFace HuggingFace `json:"huggingface"`
 	Civitai     Civitai     `json:"civitai"`
 	Export      Export      `json:"export"`
@@ -53,6 +54,7 @@ type Paths struct {
 	OpenVINODir         string `json:"openvino_dir"`
 	IPAdapterDir        string `json:"ip_adapter_dir"`
 	LoraDir             string `json:"lora_dir"`
+	ControlNetDir       string `json:"controlnet_dir"`
 	StyleAnalyzerScript string `json:"style_analyzer_script"`
 	StyleTaxonomyPath   string `json:"style_taxonomy_path"`
 	StyleCacheDir       string `json:"style_cache_dir"`
@@ -102,6 +104,44 @@ type IPAdapter struct {
 	FGModelRepo            string        `json:"fg_model_repo"`
 	FGModelFile            string        `json:"fg_model_file"`
 	Cost                   ReferenceCost `json:"cost"`
+}
+
+// ControlNetModel describes an externalized SDXL ControlNet checkpoint option.
+type ControlNetModel struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	RepoID    string `json:"repo_id"`
+	Subfolder string `json:"subfolder,omitempty"`
+	SizeLabel string `json:"size_label"`
+}
+
+// ControlNet defines ControlNet model catalog and default conditioning parameters.
+type ControlNet struct {
+	DefaultScale float64           `json:"default_scale"`
+	DefaultEnd   float64           `json:"default_end"`
+	Models       []ControlNetModel `json:"models"`
+}
+
+// DefaultControlNet returns the built-in ControlNet model catalog fallback.
+func DefaultControlNet() ControlNet {
+	return ControlNet{
+		DefaultScale: 0.75,
+		DefaultEnd:   0.85,
+		Models: []ControlNetModel{
+			{
+				ID:        "canny_small",
+				Label:     "Canny Small (~330 MB — Fast / Low VRAM)",
+				RepoID:    "diffusers/controlnet-canny-sdxl-1.0-small",
+				SizeLabel: "330 MB",
+			},
+			{
+				ID:        "canny_full",
+				Label:     "Canny Full (~2.5 GB — High Precision)",
+				RepoID:    "diffusers/controlnet-canny-sdxl-1.0",
+				SizeLabel: "2.5 GB",
+			},
+		},
+	}
 }
 
 // HuggingFace defines Hub API endpoints, pagination limits, and filters.
@@ -220,6 +260,7 @@ func defaultPaths() Paths {
 		OpenVINODir:         filepath.Join("models", "OpenVINO"),
 		IPAdapterDir:        filepath.Join("models", "IP-Adapter"),
 		LoraDir:             filepath.Join("models", "Lora"),
+		ControlNetDir:       filepath.Join("models", "ControlNet"),
 		StyleAnalyzerScript: filepath.Join("engine", "style_analyzer.py"),
 		StyleTaxonomyPath:   filepath.Join("config", "style_taxonomy.json"),
 		StyleCacheDir:       filepath.Join("models", "Style-Analyzer"),
@@ -333,11 +374,13 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Paths.OpenVINODir = cmp.Or(cfg.Paths.OpenVINODir, def.Paths.OpenVINODir)
 	cfg.Paths.IPAdapterDir = cmp.Or(cfg.Paths.IPAdapterDir, def.Paths.IPAdapterDir)
 	cfg.Paths.LoraDir = cmp.Or(cfg.Paths.LoraDir, def.Paths.LoraDir)
+	cfg.Paths.ControlNetDir = cmp.Or(cfg.Paths.ControlNetDir, def.Paths.ControlNetDir)
 	cfg.Paths.StyleAnalyzerScript = cmp.Or(cfg.Paths.StyleAnalyzerScript, def.Paths.StyleAnalyzerScript)
 	cfg.Paths.StyleTaxonomyPath = cmp.Or(cfg.Paths.StyleTaxonomyPath, def.Paths.StyleTaxonomyPath)
 	cfg.Paths.StyleCacheDir = cmp.Or(cfg.Paths.StyleCacheDir, def.Paths.StyleCacheDir)
 	applyIPAdapterFallbacks(&cfg.IPAdapter, def.IPAdapter)
 	applyReferenceCostFallbacks(&cfg.IPAdapter.Cost, def.IPAdapter.Cost)
+	applyControlNetFallbacks(&cfg.ControlNet, DefaultControlNet())
 	cfg.HuggingFace.BaseURL = cmp.Or(cfg.HuggingFace.BaseURL, def.HuggingFace.BaseURL)
 	cfg.Civitai.BaseURL = cmp.Or(cfg.Civitai.BaseURL, def.Civitai.BaseURL)
 	cfg.Civitai.APITimeoutSec = cmp.Or(cfg.Civitai.APITimeoutSec, def.Civitai.APITimeoutSec)
@@ -372,6 +415,14 @@ func applyReferenceCostFallbacks(dst *ReferenceCost, def ReferenceCost) {
 	dst.DetailerMult = cmp.Or(dst.DetailerMult, def.DetailerMult)
 	dst.ConfirmMultiplier = cmp.Or(dst.ConfirmMultiplier, def.ConfirmMultiplier)
 	dst.ConfirmMinImages = cmp.Or(dst.ConfirmMinImages, def.ConfirmMinImages)
+}
+
+func applyControlNetFallbacks(dst *ControlNet, def ControlNet) {
+	dst.DefaultScale = cmp.Or(dst.DefaultScale, def.DefaultScale)
+	dst.DefaultEnd = cmp.Or(dst.DefaultEnd, def.DefaultEnd)
+	if len(dst.Models) == 0 {
+		dst.Models = def.Models
+	}
 }
 
 func defaultCivitai() Civitai {
