@@ -34,13 +34,13 @@ type batchRunSpec struct {
 
 // Server coordinates HTTP routing, HTML template rendering, and Studio APIs.
 type Server struct {
-	manager      EngineSupervisor
-	exporter     *Exporter
-	downloader   *HFDownloader
-	civitai      *CivitaiClient
-	styles       *StyleStore
-	negatives    *NegativeStore
-	loras        *LoraStore
+	manager       EngineSupervisor
+	exporter      *Exporter
+	downloader    *HFDownloader
+	civitai       *CivitaiClient
+	styles        *StyleStore
+	negatives     *NegativeStore
+	loras         *LoraStore
 	serverCfg     config.Server
 	pathsCfg      config.Paths
 	ipAdapterCfg  config.IPAdapter

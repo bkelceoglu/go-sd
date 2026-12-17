@@ -117,13 +117,13 @@ func runStudio(rootDir string, settings config.Settings, flags cliFlags) error {
 	defer mgr.Close()
 
 	srv, err := studio.NewServer(studio.ServerDeps{
-		Manager:      mgr,
-		Exporter:     studio.NewExporter(settings.Paths.OutputDir, settings.Export),
-		Downloader:   studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.Paths.LoraDir, settings.HuggingFace),
-		Civitai:      studio.NewCivitaiClient(settings.Paths.SafetensorsDir, settings.Paths.LoraDir, settings.Civitai),
-		Styles:       studio.NewStyleStore(settings.Paths.StylesDir),
-		Negatives:    studio.NewNegativeStore(settings.Paths.NegativesDir),
-		Loras:        studio.NewLoraStore(settings.Paths.LoraDir),
+		Manager:       mgr,
+		Exporter:      studio.NewExporter(settings.Paths.OutputDir, settings.Export),
+		Downloader:    studio.NewHFDownloader(settings.Paths.SafetensorsDir, settings.Paths.OpenVINODir, settings.Paths.LoraDir, settings.HuggingFace),
+		Civitai:       studio.NewCivitaiClient(settings.Paths.SafetensorsDir, settings.Paths.LoraDir, settings.Civitai),
+		Styles:        studio.NewStyleStore(settings.Paths.StylesDir),
+		Negatives:     studio.NewNegativeStore(settings.Paths.NegativesDir),
+		Loras:         studio.NewLoraStore(settings.Paths.LoraDir),
 		ServerCfg:     settings.Server,
 		PathsCfg:      settings.Paths,
 		IPAdapterCfg:  settings.IPAdapter,

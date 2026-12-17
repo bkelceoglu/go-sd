@@ -24,13 +24,13 @@ var _ EngineSupervisor = (*engine.Manager)(nil)
 
 // ServerDeps bundles dependencies and resolved settings for NewServer.
 type ServerDeps struct {
-	Manager      EngineSupervisor
-	Exporter     *Exporter
-	Downloader   *HFDownloader
-	Civitai      *CivitaiClient
-	Styles       *StyleStore
-	Negatives    *NegativeStore
-	Loras        *LoraStore
+	Manager       EngineSupervisor
+	Exporter      *Exporter
+	Downloader    *HFDownloader
+	Civitai       *CivitaiClient
+	Styles        *StyleStore
+	Negatives     *NegativeStore
+	Loras         *LoraStore
 	ServerCfg     config.Server
 	PathsCfg      config.Paths
 	IPAdapterCfg  config.IPAdapter
