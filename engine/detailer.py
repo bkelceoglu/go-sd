@@ -153,8 +153,12 @@ class RegionDetailer:
                 if emit_stage:
                     emit_stage(f"ADetailer refining {det['class']} ({idx}/{len(detections)})...")
                 active_ip_kwargs = ip_kwargs
-                if (
+                needs_neutralize = (
                     det["class"] not in _FACE_CLASSES
+                    or bool(getattr(ip_ctrl, "has_regional_masks", False))
+                )
+                if (
+                    needs_neutralize
                     and ip_ctrl is not None
                     and getattr(ip_ctrl, "loaded_key", None) is not None
                 ):

@@ -10,7 +10,7 @@ import {
   cancelHFDownload,
   fetchHFModelInfo
 } from './api.js?v=21';
-import { state } from './state.js?v=21';
+import { state } from './state.js?v=27';
 
 let isBusy = false;
 let activeEngine = 'ipex'; // "ipex" | "openvino"
@@ -479,6 +479,7 @@ export function updateModelUI(status) {
 
     if (genBtn) {
       genBtn.disabled = state.isGenerating;
+      genBtn.title = 'Generate Artwork';
       genBtn.classList.remove('standby');
       genBtn.classList.add('ready');
     }
@@ -506,7 +507,8 @@ export function updateModelUI(status) {
     if (modalActiveModelText) modalActiveModelText.textContent = 'None (Memory Cleared)';
 
     if (genBtn) {
-      genBtn.disabled = false;
+      genBtn.disabled = true;
+      genBtn.title = 'Load a model first';
       genBtn.classList.remove('ready');
       genBtn.classList.add('standby');
     }
@@ -514,6 +516,25 @@ export function updateModelUI(status) {
       genBtnText.textContent = '⚡ Load Model to Generate';
     }
   }
+  syncModelDependentEditControls(Boolean(status.ready));
+}
+
+function syncModelDependentEditControls(isReady) {
+  const applyEditBtn = document.getElementById('applyEditBtn');
+  if (applyEditBtn) {
+    applyEditBtn.disabled = !isReady;
+    applyEditBtn.textContent = isReady ? '✨ Apply Edit (Save New Version)' : '⚡ Load Model to Edit';
+    applyEditBtn.title = isReady ? 'Apply edit and save new version' : 'Load a model first';
+  }
+  const lightboxEditBtn = document.getElementById('lightboxEditBtn');
+  if (lightboxEditBtn) {
+    lightboxEditBtn.disabled = !isReady;
+    lightboxEditBtn.title = isReady ? 'Edit this image' : 'Load a model first';
+  }
+  document.querySelectorAll('.card-edit-btn').forEach(btn => {
+    btn.disabled = !isReady;
+    btn.title = isReady ? 'Send to Image Edit' : 'Load a model first';
+  });
 }
 
 // Loads a model. If another model is already active in VRAM, it automatically unloads it first!
@@ -654,8 +675,9 @@ function setControlsBusy(busy, text = '') {
       genBtn.disabled = true;
       genBtn.classList.remove('ready');
     } else {
-      genBtn.disabled = state.isGenerating;
-      if (state.status && state.status.ready) {
+      const isReady = Boolean(state.status && state.status.ready);
+      genBtn.disabled = state.isGenerating || !isReady;
+      if (isReady) {
         genBtn.classList.remove('standby');
         genBtn.classList.add('ready');
       } else {

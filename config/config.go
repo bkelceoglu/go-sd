@@ -20,15 +20,26 @@ type Settings struct {
 	Export      Export      `json:"export"`
 }
 
+// CanvasPreset defines a named SDXL-friendly resolution option.
+type CanvasPreset struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 // Server defines HTTP listener and batch generation limits.
 type Server struct {
-	Port               int   `json:"port"`
-	ShutdownTimeoutSec int   `json:"shutdown_timeout_sec"`
-	MaxBatchCount      int   `json:"max_batch_count"`
-	BatchPauseMs       int   `json:"batch_pause_ms"`
-	DefaultWidth       int   `json:"default_width"`
-	DefaultHeight      int   `json:"default_height"`
-	MaxRandomSeed      int64 `json:"max_random_seed"`
+	Port               int            `json:"port"`
+	ShutdownTimeoutSec int            `json:"shutdown_timeout_sec"`
+	MaxBatchCount      int            `json:"max_batch_count"`
+	BatchPauseMs       int            `json:"batch_pause_ms"`
+	DefaultWidth       int            `json:"default_width"`
+	DefaultHeight      int            `json:"default_height"`
+	DefaultDPI         int            `json:"default_dpi"`
+	DPIOptions         []int          `json:"dpi_options"`
+	CanvasPresets      []CanvasPreset `json:"canvas_presets"`
+	MaxRandomSeed      int64          `json:"max_random_seed"`
 }
 
 // Paths defines configurable workspace directories and worker scripts.
@@ -60,17 +71,37 @@ type Engine struct {
 	KillTimeoutMs         int    `json:"kill_timeout_ms"`
 }
 
+// ReferenceCost defines externalized GPU/RAM and latency estimation coefficients and confirmation thresholds.
+type ReferenceCost struct {
+	EncoderRAMGB         float64 `json:"encoder_ram_gb"`
+	SlotRAMGB            float64 `json:"slot_ram_gb"`
+	PerStyleBalancedMult float64 `json:"per_style_balanced_mult"`
+	PerStyleFusionMult   float64 `json:"per_style_fusion_mult"`
+	BaseSubjectMult      float64 `json:"base_subject_mult"`
+	PerMaskedSubjectMult float64 `json:"per_masked_subject_mult"`
+	HiresMult            float64 `json:"hires_mult"`
+	DetailerMult         float64 `json:"detailer_mult"`
+	ConfirmMultiplier    float64 `json:"confirm_multiplier"`
+	ConfirmMinImages     int     `json:"confirm_min_images"`
+}
+
 // IPAdapter defines externalized model coordinates and strength defaults for style/subject conditioning.
 type IPAdapter struct {
-	RepoID                 string  `json:"repo_id"`
-	Subfolder              string  `json:"subfolder"`
-	WeightName             string  `json:"weight_name"`
-	FaceWeightName         string  `json:"face_weight_name"`
-	ImageEncoderFolder     string  `json:"image_encoder_folder"`
-	DefaultStyleStrength   float64 `json:"default_style_strength"`
-	DefaultSubjectStrength float64 `json:"default_subject_strength"`
-	StyleLayoutRatio       float64 `json:"style_layout_ratio"`
-	MaxUploadMB            int     `json:"max_upload_mb"`
+	RepoID                 string        `json:"repo_id"`
+	Subfolder              string        `json:"subfolder"`
+	WeightName             string        `json:"weight_name"`
+	FaceWeightName         string        `json:"face_weight_name"`
+	ImageEncoderFolder     string        `json:"image_encoder_folder"`
+	DefaultStyleStrength   float64       `json:"default_style_strength"`
+	DefaultSubjectStrength float64       `json:"default_subject_strength"`
+	StyleLayoutRatio       float64       `json:"style_layout_ratio"`
+	MaxUploadMB            int           `json:"max_upload_mb"`
+	MaxStyleImages         int           `json:"max_style_images"`
+	MaxSubjectImages       int           `json:"max_subject_images"`
+	DefaultStyleBlendMode  string        `json:"default_style_blend_mode"`
+	FGModelRepo            string        `json:"fg_model_repo"`
+	FGModelFile            string        `json:"fg_model_file"`
+	Cost                   ReferenceCost `json:"cost"`
 }
 
 // HuggingFace defines Hub API endpoints, pagination limits, and filters.
@@ -162,7 +193,19 @@ func defaultServer() Server {
 		BatchPauseMs:       300,
 		DefaultWidth:       1024,
 		DefaultHeight:      1024,
-		MaxRandomSeed:      2147483647,
+		DefaultDPI:         72,
+		DPIOptions:         []int{72, 150, 300, 600},
+		CanvasPresets: []CanvasPreset{
+			{ID: "1_1", Label: "1:1 — 1024×1024 (Square)", Width: 1024, Height: 1024},
+			{ID: "2_3", Label: "2:3 — 832×1216 (Portrait)", Width: 832, Height: 1216},
+			{ID: "3_2", Label: "3:2 — 1216×832 (Landscape)", Width: 1216, Height: 832},
+			{ID: "3_4", Label: "3:4 — 896×1152 (Print Poster)", Width: 896, Height: 1152},
+			{ID: "4_3", Label: "4:3 — 1152×896 (Classic Print)", Width: 1152, Height: 896},
+			{ID: "9_16", Label: "9:16 — 768×1344 (Vertical / Story)", Width: 768, Height: 1344},
+			{ID: "16_9", Label: "16:9 — 1344×768 (Widescreen)", Width: 1344, Height: 768},
+			{ID: "21_9", Label: "21:9 — 1536×640 (Cinematic)", Width: 1536, Height: 640},
+		},
+		MaxRandomSeed: 2147483647,
 	}
 }
 
@@ -196,6 +239,27 @@ func defaultIPAdapter() IPAdapter {
 		DefaultSubjectStrength: 0.75,
 		StyleLayoutRatio:       0.45,
 		MaxUploadMB:            15,
+		MaxStyleImages:         4,
+		MaxSubjectImages:       5,
+		DefaultStyleBlendMode:  "balanced",
+		FGModelRepo:            "",
+		FGModelFile:            "u2netp.onnx",
+		Cost:                   defaultReferenceCost(),
+	}
+}
+
+func defaultReferenceCost() ReferenceCost {
+	return ReferenceCost{
+		EncoderRAMGB:         2.5,
+		SlotRAMGB:            0.35,
+		PerStyleBalancedMult: 0.03,
+		PerStyleFusionMult:   0.07,
+		BaseSubjectMult:      0.15,
+		PerMaskedSubjectMult: 0.18,
+		HiresMult:            1.45,
+		DetailerMult:         1.15,
+		ConfirmMultiplier:    1.45,
+		ConfirmMinImages:     3,
 	}
 }
 
@@ -252,6 +316,13 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Server.MaxBatchCount = cmp.Or(cfg.Server.MaxBatchCount, def.Server.MaxBatchCount)
 	cfg.Server.DefaultWidth = cmp.Or(cfg.Server.DefaultWidth, def.Server.DefaultWidth)
 	cfg.Server.DefaultHeight = cmp.Or(cfg.Server.DefaultHeight, def.Server.DefaultHeight)
+	cfg.Server.DefaultDPI = cmp.Or(cfg.Server.DefaultDPI, def.Server.DefaultDPI)
+	if len(cfg.Server.DPIOptions) == 0 {
+		cfg.Server.DPIOptions = def.Server.DPIOptions
+	}
+	if len(cfg.Server.CanvasPresets) == 0 {
+		cfg.Server.CanvasPresets = def.Server.CanvasPresets
+	}
 	cfg.Server.MaxRandomSeed = cmp.Or(cfg.Server.MaxRandomSeed, def.Server.MaxRandomSeed)
 	cfg.Paths.StylesDir = cmp.Or(cfg.Paths.StylesDir, def.Paths.StylesDir)
 	cfg.Paths.NegativesDir = cmp.Or(cfg.Paths.NegativesDir, def.Paths.NegativesDir)
@@ -265,19 +336,42 @@ func applyFallbacks(cfg *Settings) {
 	cfg.Paths.StyleAnalyzerScript = cmp.Or(cfg.Paths.StyleAnalyzerScript, def.Paths.StyleAnalyzerScript)
 	cfg.Paths.StyleTaxonomyPath = cmp.Or(cfg.Paths.StyleTaxonomyPath, def.Paths.StyleTaxonomyPath)
 	cfg.Paths.StyleCacheDir = cmp.Or(cfg.Paths.StyleCacheDir, def.Paths.StyleCacheDir)
-	cfg.IPAdapter.RepoID = cmp.Or(cfg.IPAdapter.RepoID, def.IPAdapter.RepoID)
-	cfg.IPAdapter.Subfolder = cmp.Or(cfg.IPAdapter.Subfolder, def.IPAdapter.Subfolder)
-	cfg.IPAdapter.WeightName = cmp.Or(cfg.IPAdapter.WeightName, def.IPAdapter.WeightName)
-	cfg.IPAdapter.FaceWeightName = cmp.Or(cfg.IPAdapter.FaceWeightName, def.IPAdapter.FaceWeightName)
-	cfg.IPAdapter.ImageEncoderFolder = cmp.Or(cfg.IPAdapter.ImageEncoderFolder, def.IPAdapter.ImageEncoderFolder)
-	cfg.IPAdapter.DefaultStyleStrength = cmp.Or(cfg.IPAdapter.DefaultStyleStrength, def.IPAdapter.DefaultStyleStrength)
-	cfg.IPAdapter.DefaultSubjectStrength = cmp.Or(cfg.IPAdapter.DefaultSubjectStrength, def.IPAdapter.DefaultSubjectStrength)
-	cfg.IPAdapter.StyleLayoutRatio = cmp.Or(cfg.IPAdapter.StyleLayoutRatio, def.IPAdapter.StyleLayoutRatio)
-	cfg.IPAdapter.MaxUploadMB = cmp.Or(cfg.IPAdapter.MaxUploadMB, def.IPAdapter.MaxUploadMB)
+	applyIPAdapterFallbacks(&cfg.IPAdapter, def.IPAdapter)
+	applyReferenceCostFallbacks(&cfg.IPAdapter.Cost, def.IPAdapter.Cost)
 	cfg.HuggingFace.BaseURL = cmp.Or(cfg.HuggingFace.BaseURL, def.HuggingFace.BaseURL)
 	cfg.Civitai.BaseURL = cmp.Or(cfg.Civitai.BaseURL, def.Civitai.BaseURL)
 	cfg.Civitai.APITimeoutSec = cmp.Or(cfg.Civitai.APITimeoutSec, def.Civitai.APITimeoutSec)
 	cfg.Civitai.DefaultPageLimit = cmp.Or(cfg.Civitai.DefaultPageLimit, def.Civitai.DefaultPageLimit)
+}
+
+func applyIPAdapterFallbacks(dst *IPAdapter, def IPAdapter) {
+	dst.RepoID = cmp.Or(dst.RepoID, def.RepoID)
+	dst.Subfolder = cmp.Or(dst.Subfolder, def.Subfolder)
+	dst.WeightName = cmp.Or(dst.WeightName, def.WeightName)
+	dst.FaceWeightName = cmp.Or(dst.FaceWeightName, def.FaceWeightName)
+	dst.ImageEncoderFolder = cmp.Or(dst.ImageEncoderFolder, def.ImageEncoderFolder)
+	dst.DefaultStyleStrength = cmp.Or(dst.DefaultStyleStrength, def.DefaultStyleStrength)
+	dst.DefaultSubjectStrength = cmp.Or(dst.DefaultSubjectStrength, def.DefaultSubjectStrength)
+	dst.StyleLayoutRatio = cmp.Or(dst.StyleLayoutRatio, def.StyleLayoutRatio)
+	dst.MaxUploadMB = cmp.Or(dst.MaxUploadMB, def.MaxUploadMB)
+	dst.MaxStyleImages = cmp.Or(dst.MaxStyleImages, def.MaxStyleImages)
+	dst.MaxSubjectImages = cmp.Or(dst.MaxSubjectImages, def.MaxSubjectImages)
+	dst.DefaultStyleBlendMode = cmp.Or(dst.DefaultStyleBlendMode, def.DefaultStyleBlendMode)
+	dst.FGModelRepo = cmp.Or(dst.FGModelRepo, def.FGModelRepo)
+	dst.FGModelFile = cmp.Or(dst.FGModelFile, def.FGModelFile)
+}
+
+func applyReferenceCostFallbacks(dst *ReferenceCost, def ReferenceCost) {
+	dst.EncoderRAMGB = cmp.Or(dst.EncoderRAMGB, def.EncoderRAMGB)
+	dst.SlotRAMGB = cmp.Or(dst.SlotRAMGB, def.SlotRAMGB)
+	dst.PerStyleBalancedMult = cmp.Or(dst.PerStyleBalancedMult, def.PerStyleBalancedMult)
+	dst.PerStyleFusionMult = cmp.Or(dst.PerStyleFusionMult, def.PerStyleFusionMult)
+	dst.BaseSubjectMult = cmp.Or(dst.BaseSubjectMult, def.BaseSubjectMult)
+	dst.PerMaskedSubjectMult = cmp.Or(dst.PerMaskedSubjectMult, def.PerMaskedSubjectMult)
+	dst.HiresMult = cmp.Or(dst.HiresMult, def.HiresMult)
+	dst.DetailerMult = cmp.Or(dst.DetailerMult, def.DetailerMult)
+	dst.ConfirmMultiplier = cmp.Or(dst.ConfirmMultiplier, def.ConfirmMultiplier)
+	dst.ConfirmMinImages = cmp.Or(dst.ConfirmMinImages, def.ConfirmMinImages)
 }
 
 func defaultCivitai() Civitai {

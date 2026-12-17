@@ -96,6 +96,7 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model/load", s.handleModelLoad)
 	mux.HandleFunc("POST /api/model/unload", s.handleModelUnload)
 	mux.HandleFunc("GET /api/presets", s.handlePresets)
+	mux.HandleFunc("GET /api/reference-config", s.handleReferenceConfig)
 	mux.HandleFunc("POST /api/styles/analyze", s.handleStyleAnalyze)
 	mux.HandleFunc("POST /api/styles", s.handleStyleSave)
 	mux.HandleFunc("GET /api/negatives", s.handleNegatives)
@@ -104,6 +105,8 @@ func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/gallery/delete", s.handleGalleryDelete)
 	mux.HandleFunc("DELETE /api/gallery", s.handleGalleryDelete)
 	mux.HandleFunc("POST /api/generate", s.handleGenerate)
+	mux.HandleFunc("POST /api/edit", s.handleEdit)
+	mux.HandleFunc("GET /api/edit/history", s.handleEditHistory)
 	mux.HandleFunc("POST /api/export", s.handleExport)
 }
 
@@ -287,6 +290,42 @@ func (s *Server) handlePresets(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, presets)
 }
 
+func (s *Server) handleReferenceConfig(w http.ResponseWriter, _ *http.Request) {
+	c := s.ipAdapterCfg.Cost
+	defServer := config.Default().Server
+	canvasPresets := s.serverCfg.CanvasPresets
+	if len(canvasPresets) == 0 {
+		canvasPresets = defServer.CanvasPresets
+	}
+	dpiOptions := s.serverCfg.DPIOptions
+	if len(dpiOptions) == 0 {
+		dpiOptions = defServer.DPIOptions
+	}
+	resp := ReferenceConfigResponse{
+		MaxStyleImages:         cmp.Or(s.ipAdapterCfg.MaxStyleImages, 4),
+		MaxSubjectImages:       cmp.Or(s.ipAdapterCfg.MaxSubjectImages, 5),
+		DefaultStyleBlendMode:  normalizeStyleBlendMode(s.ipAdapterCfg.DefaultStyleBlendMode, "balanced"),
+		DefaultStyleStrength:   cmp.Or(s.ipAdapterCfg.DefaultStyleStrength, 0.9),
+		DefaultSubjectStrength: cmp.Or(s.ipAdapterCfg.DefaultSubjectStrength, 0.75),
+		CanvasPresets:          canvasPresets,
+		DefaultDPI:             cmp.Or(s.serverCfg.DefaultDPI, defServer.DefaultDPI, 72),
+		DPIOptions:             dpiOptions,
+		Cost: config.ReferenceCost{
+			EncoderRAMGB:         cmp.Or(c.EncoderRAMGB, 2.5),
+			SlotRAMGB:            cmp.Or(c.SlotRAMGB, 0.35),
+			PerStyleBalancedMult: cmp.Or(c.PerStyleBalancedMult, 0.03),
+			PerStyleFusionMult:   cmp.Or(c.PerStyleFusionMult, 0.07),
+			BaseSubjectMult:      cmp.Or(c.BaseSubjectMult, 0.15),
+			PerMaskedSubjectMult: cmp.Or(c.PerMaskedSubjectMult, 0.18),
+			HiresMult:            cmp.Or(c.HiresMult, 1.45),
+			DetailerMult:         cmp.Or(c.DetailerMult, 1.15),
+			ConfirmMultiplier:    cmp.Or(c.ConfirmMultiplier, 1.45),
+			ConfirmMinImages:     cmp.Or(c.ConfirmMinImages, 3),
+		},
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func (s *Server) handleNegatives(w http.ResponseWriter, _ *http.Request) {
 	presets, err := s.negatives.Presets()
 	if err != nil {
@@ -325,7 +364,8 @@ func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
-	maxBody := int64(cmp.Or(s.ipAdapterCfg.MaxUploadMB, 15)*3) * 1024 * 1024
+	maxImages := cmp.Or(s.ipAdapterCfg.MaxStyleImages, 4) + cmp.Or(s.ipAdapterCfg.MaxSubjectImages, 5) + 1
+	maxBody := int64(cmp.Or(s.ipAdapterCfg.MaxUploadMB, 15)*maxImages) * 1024 * 1024
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 
 	var req GenerationRequest
@@ -341,7 +381,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	refs, cleanup, err := stageReferenceImages(req, s.ipAdapterCfg.MaxUploadMB)
+	refs, cleanup, err := stageReferenceImages(req, s.ipAdapterCfg)
 	if err != nil {
 		sendEvent(map[string]any{"status": "error", "error": err.Error()})
 		return
@@ -402,7 +442,7 @@ func (s *Server) executeBatchStream(
 
 func (s *Server) generateBatchItem(ctx context.Context, spec batchRunSpec) (*GeneratedImage, error) {
 	expandedPrompt := ExpandWildcards(spec.req.Prompt)
-	hasStyleRef := spec.refs.stylePath != ""
+	hasStyleRef := len(spec.refs.styleRefs) > 0 || spec.refs.stylePath != ""
 	finalPos, finalNeg := s.composePrompts(expandedPrompt, spec.req.PresetID, spec.req.NegativePrompt, hasStyleRef)
 	seed := s.resolveSeed(spec.req.Seed, spec.index)
 	baseName := fmt.Sprintf("img_%d_%d.jpg", time.Now().UnixNano()/1000, spec.index+1)
@@ -453,6 +493,15 @@ func (s *Server) resolveSeed(requested int64, batchIndex int) int64 {
 	return requested + int64(batchIndex)
 }
 
+func snapDimension(requested, fallback int) int {
+	val := min(max(cmp.Or(requested, fallback, 1024), 512), 2048)
+	return (val / 8) * 8
+}
+
+func clampDPI(requested, fallback int) int {
+	return min(max(cmp.Or(requested, fallback, 72), 72), 1200)
+}
+
 func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg, expandedPrompt string, hasStyleRef bool, seed int64, outPath string) engine.JobRequest {
 	req := spec.req
 	effectivePresetID := req.PresetID
@@ -467,8 +516,9 @@ func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg, expandedPrompt str
 		ID:               fmt.Sprintf("job_%d", time.Now().UnixNano()),
 		Prompt:           pos,
 		NegativePrompt:   neg,
-		Width:            cmp.Or(req.Width, s.serverCfg.DefaultWidth, 1024),
-		Height:           cmp.Or(req.Height, s.serverCfg.DefaultHeight, 1024),
+		Width:            snapDimension(req.Width, s.serverCfg.DefaultWidth),
+		Height:           snapDimension(req.Height, s.serverCfg.DefaultHeight),
+		DPI:              clampDPI(req.DPI, s.serverCfg.DefaultDPI),
 		Steps:            cmp.Or(req.Steps, 20),
 		CFGScale:         cmp.Or(req.CFGScale, 6.0),
 		Seed:             seed,
@@ -484,10 +534,15 @@ func (s *Server) buildJobRequest(spec batchRunSpec, pos, neg, expandedPrompt str
 		DetailerDenoise:  req.DetailerDenoise,
 		OutputPath:       outPath,
 		StyleImagePath:   spec.refs.stylePath,
+		StyleImages:      spec.refs.styleRefs,
 		StyleStrength:    cmp.Or(req.StyleStrength, s.ipAdapterCfg.DefaultStyleStrength, 0.9),
+		StyleBlendMode:   normalizeStyleBlendMode(req.StyleBlendMode, s.ipAdapterCfg.DefaultStyleBlendMode),
 		SubjectImagePath: spec.refs.subjectPath,
+		SubjectImages:    spec.refs.subjectRefs,
 		SubjectStrength:  cmp.Or(req.SubjectStrength, s.ipAdapterCfg.DefaultSubjectStrength, 0.75),
 		StyleLayoutRatio: cmp.Or(s.ipAdapterCfg.StyleLayoutRatio, 0.45),
+		FGModelRepo:      s.ipAdapterCfg.FGModelRepo,
+		FGModelFile:      s.ipAdapterCfg.FGModelFile,
 		IPRepoID:         s.ipAdapterCfg.RepoID,
 		IPSubfolder:      s.ipAdapterCfg.Subfolder,
 		IPWeightName:     s.ipAdapterCfg.WeightName,

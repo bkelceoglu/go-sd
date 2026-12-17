@@ -12,6 +12,12 @@ export async function fetchPresets() {
   return res.json();
 }
 
+export async function fetchReferenceConfig() {
+  const res = await fetch('/api/reference-config');
+  if (!res.ok) throw new Error('Failed to fetch reference config');
+  return res.json();
+}
+
 export async function fetchNegativePresets() {
   const res = await fetch('/api/negatives');
   if (!res.ok) throw new Error('Failed to fetch negative presets');
@@ -129,15 +135,15 @@ export async function unloadModelStream(onProgress, onComplete, onError) {
   }
 }
 
-export async function generateArtStream(payload, onProgress, onComplete, onError) {
-  const res = await fetch('/api/generate', {
+async function streamPostSSE(url, payload, onProgress, onComplete, onError, defaultErr) {
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || `Generation failed with status ${res.status}`);
+    throw new Error(errData.error || `${defaultErr} with status ${res.status}`);
   }
 
   const reader = res.body.getReader();
@@ -168,6 +174,21 @@ export async function generateArtStream(payload, onProgress, onComplete, onError
       }
     }
   }
+}
+
+export async function generateArtStream(payload, onProgress, onComplete, onError) {
+  return streamPostSSE('/api/generate', payload, onProgress, onComplete, onError, 'Generation failed');
+}
+
+export async function editArtStream(payload, onProgress, onComplete, onError) {
+  return streamPostSSE('/api/edit', payload, onProgress, onComplete, onError, 'Edit failed');
+}
+
+export async function fetchEditHistory(filename) {
+  const res = await fetch(`/api/edit/history?file=${encodeURIComponent(filename)}`);
+  if (!res.ok) throw new Error('Failed to fetch edit history');
+  const data = await res.json();
+  return data.history || [];
 }
 
 export async function deleteGalleryImages(filenames) {

@@ -1,14 +1,17 @@
-import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=21';
+import { state, toggleSelection, selectAll, clearSelection, subscribe } from './state.js?v=27';
 
 let openLightboxHandler = null;
 let requestGalleryLoadHandler = null;
+let editImageHandler = null;
 
-export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected, onRequestGalleryLoad) {
+export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected, onRequestGalleryLoad, onEditImage) {
   openLightboxHandler = onOpenLightbox;
   requestGalleryLoadHandler = onRequestGalleryLoad;
+  editImageHandler = onEditImage || null;
 
   const tabSessionBtn = document.getElementById('centerTabSession');
   const tabGalleryBtn = document.getElementById('centerTabGallery');
+  const tabEditBtn = document.getElementById('centerTabEdit');
   const selectAllBtn = document.getElementById('selectAllBtn');
   const deselectAllBtn = document.getElementById('deselectAllBtn');
   const deleteBtn = document.getElementById('deleteSelectedBtn');
@@ -18,6 +21,8 @@ export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected, onRe
 
   tabSessionBtn?.addEventListener('click', () => switchCenterTab('session'));
   tabGalleryBtn?.addEventListener('click', () => switchCenterTab('gallery'));
+  tabEditBtn?.addEventListener('click', () => switchCenterTab('edit'));
+  document.addEventListener('click', closeCardContextMenu);
 
   selectAllBtn.addEventListener('click', () => {
     const visible = getActiveTabImages();
@@ -75,32 +80,47 @@ export function initGallery(onOpenLightbox, onOpenExport, onDeleteSelected, onRe
 }
 
 export async function switchCenterTab(tabName) {
-  state.activeCenterTab = tabName === 'gallery' ? 'gallery' : 'session';
+  state.activeCenterTab = (tabName === 'gallery' || tabName === 'edit') ? tabName : 'session';
 
   const tabSessionBtn = document.getElementById('centerTabSession');
   const tabGalleryBtn = document.getElementById('centerTabGallery');
+  const tabEditBtn = document.getElementById('centerTabEdit');
   const sessionPane = document.getElementById('sessionPane');
   const galleryPane = document.getElementById('galleryPane');
+  const editPane = document.getElementById('editPane');
 
+  const isSession = state.activeCenterTab === 'session';
   const isGallery = state.activeCenterTab === 'gallery';
-  tabSessionBtn?.classList.toggle('active', !isGallery);
-  tabSessionBtn?.setAttribute('aria-selected', String(!isGallery));
+  const isEdit = state.activeCenterTab === 'edit';
+
+  tabSessionBtn?.classList.toggle('active', isSession);
+  tabSessionBtn?.setAttribute('aria-selected', String(isSession));
   tabGalleryBtn?.classList.toggle('active', isGallery);
   tabGalleryBtn?.setAttribute('aria-selected', String(isGallery));
+  tabEditBtn?.classList.toggle('active', isEdit);
+  tabEditBtn?.setAttribute('aria-selected', String(isEdit));
 
-  sessionPane?.classList.toggle('hidden', isGallery);
+  sessionPane?.classList.toggle('hidden', !isSession);
   galleryPane?.classList.toggle('hidden', !isGallery);
+  editPane?.classList.toggle('hidden', !isEdit);
 
   if (isGallery && requestGalleryLoadHandler) {
     await requestGalleryLoadHandler();
   }
 }
 
+function getActiveGalleryFolder() {
+  return state.selectedDateFolder && state.selectedDateFolder !== 'all'
+    ? state.selectedDateFolder
+    : null;
+}
+
 function getFilteredGalleryImages() {
-  if (state.selectedDateFolder === 'all') {
-    return state.gallery;
+  const activeFolder = getActiveGalleryFolder();
+  if (!activeFolder) {
+    return state.gallery.filter(img => !img.date_folder);
   }
-  return state.gallery.filter(img => img.date_folder === state.selectedDateFolder);
+  return state.gallery.filter(img => img.date_folder === activeFolder);
 }
 
 function getActiveTabImages() {
@@ -144,56 +164,172 @@ export function renderGallery(images, onOpenLightbox = openLightboxHandler) {
     badge.classList.remove('hidden');
   }
 
-  renderDateFilterBar(allItems, onOpenLightbox);
-  const filtered = getFilteredGalleryImages();
+  const { folders, rootImages } = groupGalleryByFolder(allItems);
+  let activeFolder = getActiveGalleryFolder();
+  if (activeFolder && !folders.some(f => f.name === activeFolder)) {
+    state.selectedDateFolder = null;
+    activeFolder = null;
+  }
 
+  renderGalleryNavBar(folders, activeFolder, onOpenLightbox);
   if (!grid) return;
   grid.innerHTML = '';
 
-  if (filtered.length === 0) {
+  if (activeFolder) {
+    const folderItems = allItems.filter(img => img.date_folder === activeFolder);
+    renderGalleryItems(grid, emptyState, folderItems, onOpenLightbox);
+    return;
+  }
+
+  renderFolderRootView(grid, emptyState, folders, rootImages, onOpenLightbox);
+}
+
+function groupGalleryByFolder(allItems) {
+  const folderMap = new Map();
+  const rootImages = [];
+
+  allItems.forEach(img => {
+    if (!img.date_folder) {
+      rootImages.push(img);
+      return;
+    }
+    if (!folderMap.has(img.date_folder)) {
+      folderMap.set(img.date_folder, { name: img.date_folder, items: [] });
+    }
+    folderMap.get(img.date_folder).items.push(img);
+  });
+
+  return { folders: Array.from(folderMap.values()), rootImages };
+}
+
+function renderGalleryItems(grid, emptyState, items, onOpenLightbox) {
+  if (items.length === 0) {
     emptyState?.classList.remove('hidden');
     return;
   }
   emptyState?.classList.add('hidden');
-  filtered.forEach(img => grid.appendChild(buildArtworkCard(img, onOpenLightbox, true)));
+  items.forEach(img => grid.appendChild(buildArtworkCard(img, onOpenLightbox, false)));
 }
 
-function renderDateFilterBar(allItems, onOpenLightbox) {
-  const bar = document.getElementById('dateFilterBar');
+function renderFolderRootView(grid, emptyState, folders, rootImages, onOpenLightbox) {
+  if (folders.length === 0 && rootImages.length === 0) {
+    emptyState?.classList.remove('hidden');
+    return;
+  }
+  emptyState?.classList.add('hidden');
+  folders.forEach(folder => grid.appendChild(buildFolderCard(folder, onOpenLightbox)));
+  rootImages.forEach(img => grid.appendChild(buildArtworkCard(img, onOpenLightbox, false)));
+}
+
+function openGalleryFolder(folderName, onOpenLightbox) {
+  clearSelection();
+  state.selectedDateFolder = folderName;
+  renderGallery(state.gallery, onOpenLightbox);
+}
+
+function renderGalleryNavBar(folders, activeFolder, onOpenLightbox) {
+  const bar = document.getElementById('galleryNavBar');
   if (!bar) return;
 
-  const folders = Array.from(new Set(allItems.map(i => i.date_folder).filter(Boolean)));
-  if (folders.length === 0) {
+  if (folders.length === 0 && !activeFolder) {
     bar.classList.add('hidden');
     bar.innerHTML = '';
     return;
-  }
-  if (state.selectedDateFolder !== 'all' && !folders.includes(state.selectedDateFolder)) {
-    state.selectedDateFolder = 'all';
   }
 
   bar.classList.remove('hidden');
   bar.innerHTML = '';
 
-  const allChip = createDateChip(`All Dates (${allItems.length})`, 'all', onOpenLightbox);
-  bar.appendChild(allChip);
+  const left = document.createElement('div');
+  left.className = 'gallery-nav-left';
 
-  folders.forEach(folder => {
-    const count = allItems.filter(i => i.date_folder === folder).length;
-    bar.appendChild(createDateChip(`📅 ${folder} (${count})`, folder, onOpenLightbox));
-  });
+  if (activeFolder) {
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'gallery-up-btn';
+    backBtn.title = 'Back to folders';
+    backBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"></polyline></svg><span>Folders</span>`;
+    backBtn.addEventListener('click', () => openGalleryFolder(null, onOpenLightbox));
+    left.appendChild(backBtn);
+  }
+
+  left.appendChild(buildBreadcrumbTrail(activeFolder, onOpenLightbox));
+  bar.appendChild(left);
+
+  const summary = document.createElement('div');
+  summary.className = 'gallery-nav-summary';
+  if (activeFolder) {
+    const folder = folders.find(f => f.name === activeFolder);
+    const count = folder ? folder.items.length : 0;
+    summary.textContent = `${count} ${count === 1 ? 'item' : 'items'}`;
+  } else {
+    summary.textContent = `${folders.length} ${folders.length === 1 ? 'folder' : 'folders'}`;
+  }
+  bar.appendChild(summary);
 }
 
-function createDateChip(label, folderKey, onOpenLightbox) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = `date-chip ${state.selectedDateFolder === folderKey ? 'active' : ''}`;
-  btn.textContent = label;
-  btn.addEventListener('click', () => {
-    state.selectedDateFolder = folderKey;
-    renderGallery(state.gallery, onOpenLightbox);
-  });
-  return btn;
+function buildBreadcrumbTrail(activeFolder, onOpenLightbox) {
+  const nav = document.createElement('nav');
+  nav.className = 'gallery-breadcrumbs';
+  nav.setAttribute('aria-label', 'Gallery folder path');
+
+  const rootCrumb = document.createElement('button');
+  rootCrumb.type = 'button';
+  rootCrumb.className = `gallery-crumb ${activeFolder ? 'clickable' : 'current'}`;
+  rootCrumb.innerHTML = `<span aria-hidden="true">📁</span><span>output</span>`;
+  if (activeFolder) {
+    rootCrumb.addEventListener('click', () => openGalleryFolder(null, onOpenLightbox));
+  } else {
+    rootCrumb.disabled = true;
+  }
+  nav.appendChild(rootCrumb);
+
+  if (activeFolder) {
+    const sep = document.createElement('span');
+    sep.className = 'gallery-crumb-sep';
+    sep.textContent = '/';
+    nav.appendChild(sep);
+
+    const folderCrumb = document.createElement('span');
+    folderCrumb.className = 'gallery-crumb current';
+    folderCrumb.innerHTML = `<span aria-hidden="true">📂</span><span>${activeFolder}</span>`;
+    nav.appendChild(folderCrumb);
+  }
+  return nav;
+}
+
+function buildFolderCard(folder, onOpenLightbox) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'gallery-folder-card';
+  card.title = `Open folder ${folder.name}`;
+
+  const previewUrl = folder.items[0]?.url || '';
+  const count = folder.items.length;
+  const countText = `${count} ${count === 1 ? 'image' : 'images'}`;
+  const previewMarkup = previewUrl
+    ? `<img class="folder-preview-thumb" src="${previewUrl}" alt="" loading="lazy">`
+    : '';
+
+  card.innerHTML = `
+    <div class="folder-icon-wrap">
+      <div class="folder-tab-shape"></div>
+      <div class="folder-body-shape">
+        ${previewMarkup}
+        <svg class="folder-glyph" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+      </div>
+      <span class="folder-count-pill">${count}</span>
+    </div>
+    <div class="folder-card-info">
+      <div class="folder-card-name">${folder.name}</div>
+      <div class="folder-card-meta">${countText}</div>
+    </div>
+  `;
+
+  card.addEventListener('click', () => openGalleryFolder(folder.name, onOpenLightbox));
+  return card;
 }
 
 function buildArtworkCard(img, onOpenLightbox, showDateBadge) {
@@ -215,6 +351,7 @@ function buildArtworkCard(img, onOpenLightbox, showDateBadge) {
           <polyline points="20 6 9 17 4 12"></polyline>
         </svg>
       </div>
+      <button type="button" class="card-edit-btn" title="Send to Image Edit">✏️</button>
       <img class="card-img" src="${url}" alt="${prompt}" loading="lazy">
     </div>
     <div class="card-info">
@@ -232,10 +369,63 @@ function buildArtworkCard(img, onOpenLightbox, showDateBadge) {
     toggleSelection(filename);
   });
 
+  const editBtn = card.querySelector('.card-edit-btn');
+  if (editBtn) {
+    const isReady = Boolean(state.status && state.status.ready);
+    editBtn.disabled = !isReady;
+    editBtn.title = isReady ? 'Send to Image Edit' : 'Load a model first';
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (editImageHandler && state.status && state.status.ready) editImageHandler(img);
+    });
+  }
+
+  card.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showCardContextMenu(e.clientX, e.clientY, img, onOpenLightbox);
+  });
+
   card.addEventListener('click', () => {
     if (onOpenLightbox) onOpenLightbox(img);
   });
   return card;
+}
+
+function closeCardContextMenu() {
+  document.getElementById('cardContextMenu')?.remove();
+}
+
+function showCardContextMenu(x, y, img, onOpenLightbox) {
+  closeCardContextMenu();
+  const menu = document.createElement('div');
+  menu.id = 'cardContextMenu';
+  menu.className = 'card-context-menu';
+  menu.style.left = `${Math.min(x, window.innerWidth - 200)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - 130)}px`;
+
+  const isReady = Boolean(state.status && state.status.ready);
+  const editItem = document.createElement('button');
+  editItem.type = 'button';
+  editItem.className = 'card-context-item';
+  editItem.disabled = !isReady;
+  editItem.textContent = isReady ? '✏️ Send to Image Edit' : '✏️ Send to Image Edit (Load model first)';
+  editItem.addEventListener('click', () => {
+    closeCardContextMenu();
+    if (editImageHandler && state.status && state.status.ready) editImageHandler(img);
+  });
+
+  const viewItem = document.createElement('button');
+  viewItem.type = 'button';
+  viewItem.className = 'card-context-item';
+  viewItem.textContent = '🔍 Open Lightbox';
+  viewItem.addEventListener('click', () => {
+    closeCardContextMenu();
+    if (onOpenLightbox) onOpenLightbox(img);
+  });
+
+  menu.appendChild(editItem);
+  menu.appendChild(viewItem);
+  document.body.appendChild(menu);
 }
 
 function resolveCardMetaBadge(img, showDateBadge) {

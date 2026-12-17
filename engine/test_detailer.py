@@ -100,6 +100,49 @@ class DetailerTests(unittest.TestCase):
         self.assertEqual(ip_ctrl.neutralized, 1)
         self.assertGreaterEqual(ip_ctrl.restored, 1)
 
+    def test_refine_image_neutralizes_faces_when_regional_masks_active(self) -> None:
+        base = Image.new("RGB", (512, 512), (20, 20, 20))
+        detailer = RegionDetailer(detector=_FakeDetector())
+
+        class _MaskedIPCtrl:
+            def __init__(self) -> None:
+                self.loaded_key = ("repo", "sub")
+                self.has_regional_masks = True
+                self.neutralized = 0
+                self.restored = 0
+
+            def neutralize_for_inpaint(self) -> dict:
+                self.neutralized += 1
+                return {"ip_adapter_image": ["blank", "blank", "blank"]}
+
+            def restore_last_scale(self) -> None:
+                self.restored += 1
+
+        ip_ctrl = _MaskedIPCtrl()
+        seen_calls = []
+
+        def fake_inpaint_factory(_pipe):
+            def run(**kwargs):
+                seen_calls.append(kwargs.get("ip_adapter_image"))
+                w, h = kwargs["width"], kwargs["height"]
+                return types.SimpleNamespace(images=[Image.new("RGB", (w, h), (210, 170, 150))])
+
+            return run
+
+        detailer.refine_image(
+            pipe=object(),
+            image=base,
+            prompt_kwargs={},
+            ip_kwargs={"ip_adapter_image_embeds": ["e0", "e1", "e2"], "cross_attention_kwargs": {"ip_adapter_masks": []}},
+            generator=None,
+            req={"detailer_mode": "faces", "detailer_confidence": 0.35, "detailer_denoise": 0.35},
+            inpaint_factory=fake_inpaint_factory,
+            ip_ctrl=ip_ctrl,
+        )
+        self.assertEqual(ip_ctrl.neutralized, 1)
+        self.assertEqual(seen_calls[0], ["blank", "blank", "blank"])
+        self.assertGreaterEqual(ip_ctrl.restored, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

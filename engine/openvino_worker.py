@@ -127,8 +127,9 @@ def main():
             if len(raw_data.shape) == 4:
                 raw_data = raw_data[0]
             img = Image.fromarray(raw_data)
+            dpi = max(72, min(1200, int(req.get("dpi") or 72)))
             os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-            img.save(output_path, quality=95)
+            img.save(output_path, quality=95, dpi=(dpi, dpi))
 
             sys.stdout.write(json.dumps({
                 "id": job_id,

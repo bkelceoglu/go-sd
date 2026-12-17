@@ -141,6 +141,18 @@ def _pad_chunk_count(
     return tokens, weights
 
 
+def _apply_token_weights(hidden_f32: Any, weights: Any) -> Any:
+    """Scale token embeddings by weights while preserving per-chunk RMS energy without sign flips."""
+    import torch
+
+    weighted = hidden_f32 * weights
+    orig_rms = torch.sqrt(hidden_f32.square().mean(dim=(-2, -1), keepdim=True)).clamp(min=1e-6)
+    new_rms = torch.sqrt(weighted.square().mean(dim=(-2, -1), keepdim=True))
+    valid = new_rms >= 1e-6
+    scale = (orig_rms / new_rms.clamp(min=1e-6)).clamp(min=0.5, max=2.0)
+    return torch.where(valid, weighted * scale, weighted)
+
+
 def _encode_chunks(
     text_encoder: Any,
     token_chunks: list[list[int]],
@@ -163,12 +175,7 @@ def _encode_chunks(
 
     hidden_f32 = hidden.to(torch.float32)
     weights = torch.tensor(weight_chunks, dtype=torch.float32, device=enc_device).unsqueeze(-1)
-    orig_mean = hidden_f32.mean(dim=(-2, -1), keepdim=True)
-    weighted = hidden_f32 * weights
-    new_mean = weighted.mean(dim=(-2, -1), keepdim=True)
-    non_zero = new_mean.abs() >= 1e-6
-    safe_new_mean = torch.where(non_zero, new_mean, torch.ones_like(new_mean))
-    weighted = torch.where(non_zero, weighted * (orig_mean / safe_new_mean), weighted)
+    weighted = _apply_token_weights(hidden_f32, weights)
 
     seq_embeds = weighted.to(dtype=hidden.dtype).reshape(1, -1, hidden.shape[-1])
     return seq_embeds, pooled

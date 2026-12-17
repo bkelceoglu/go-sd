@@ -1,11 +1,12 @@
-import { fetchStatus, fetchPresets, fetchNegativePresets, fetchLoras, fetchGallery, deleteGalleryImages, analyzeStyleFromImage } from './api.js?v=21';
-import { state, clearSelection } from './state.js?v=21';
-import { initGenerator, populatePresets, populateNegativePresets, populateLoras, selectPresetById } from './generator.js?v=21';
-import { initGallery, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=21';
+import { fetchStatus, fetchPresets, fetchReferenceConfig, fetchNegativePresets, fetchLoras, fetchGallery, deleteGalleryImages, analyzeStyleFromImage } from './api.js?v=27';
+import { state, clearSelection } from './state.js?v=27';
+import { initGenerator, populatePresets, populateNegativePresets, populateLoras, selectPresetById, applyReferenceConfig } from './generator.js?v=26';
+import { initGallery, switchCenterTab, renderSession, renderGallery, createLiveCard, updateLiveProgress, removeLiveCard } from './gallery.js?v=27';
+import { initImageEditor, loadImageIntoEditor } from './image_editor.js?v=27';
 import { initExporter, openExportModal } from './exporter.js?v=21';
 import { initStyleCreator, openStyleCreatorModal } from './style_creator.js?v=21';
-import { initLightbox, openLightbox } from './lightbox.js?v=21';
-import { initModelManager, updateModelUI, populateModelsDropdown, refreshModelsList } from './model_manager.js?v=21';
+import { initLightbox, openLightbox } from './lightbox.js?v=27';
+import { initModelManager, updateModelUI, populateModelsDropdown, refreshModelsList } from './model_manager.js?v=27';
 import { initCivitaiManager, onCivitaiTabActivated } from './civitai_manager.js?v=21';
 import { initWorkspaceLayout } from './layout.js?v=21';
 
@@ -64,7 +65,29 @@ function initUIComponents() {
     () => onCivitaiTabActivated()
   );
 
-  initLightbox((filename) => handleImagesDeletion([filename]));
+  const sendToImageEdit = async (img) => {
+    if (!state.status || !state.status.ready) {
+      showToast('Please load a model first before editing images.', 'warning', 4000);
+      return;
+    }
+    await switchCenterTab('edit');
+    await loadImageIntoEditor(img);
+  };
+
+  initImageEditor(showToast, async (editedImg) => {
+    if (editedImg && editedImg.filename) {
+      state.sessionImages = [
+        editedImg,
+        ...state.sessionImages.filter(i => i.filename !== editedImg.filename)
+      ];
+      renderSession(state.sessionImages, (img) => openLightbox(img));
+    }
+    if (state.galleryLoaded) {
+      await refreshGalleryFromDisk().catch(() => {});
+    }
+  });
+
+  initLightbox((filename) => handleImagesDeletion([filename]), sendToImageEdit);
 
   initGallery(
     (img) => openLightbox(img),
@@ -77,7 +100,8 @@ function initUIComponents() {
         console.error('Failed to load gallery:', err);
         showToast('Failed to load gallery images', 'error', 8000);
       }
-    }
+    },
+    sendToImageEdit
   );
 
   initGenerator(
@@ -132,6 +156,8 @@ function initUIComponents() {
     const presets = await fetchPresets();
     state.presets = presets;
     populatePresets(presets);
+
+    fetchReferenceConfig().then(applyReferenceConfig).catch(() => {});
     selectPresetById(savedPreset.id);
     showToast(`Saved style "${savedPreset.name}" to styles/50_user_styles.json`, 'success', 6000);
   }, showToast);
@@ -154,6 +180,8 @@ async function loadInitialData() {
     const presets = await fetchPresets();
     state.presets = presets;
     populatePresets(presets);
+
+    fetchReferenceConfig().then(applyReferenceConfig).catch(() => {});
 
     const negativePresets = await fetchNegativePresets();
     populateNegativePresets(negativePresets);

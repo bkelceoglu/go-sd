@@ -11,6 +11,9 @@
           <span>🖼️ Gallery</span>
           <span id="galleryCountBadge" class="tab-count-pill hidden">0</span>
         </button>
+        <button type="button" id="centerTabEdit" class="center-tab-btn" data-center-tab="edit" role="tab" aria-selected="false">
+          <span>✏️ Image Edit</span>
+        </button>
       </div>
     </div>
 
@@ -34,9 +37,9 @@
         </svg>
         <span id="exportBtnLabel">Package Selected (0)</span>
       </button>
-      <button type="submit" id="generateBtn" form="generatorForm" class="btn-primary toolbar-generate-btn">
+      <button type="submit" id="generateBtn" form="generatorForm" class="btn-primary toolbar-generate-btn" disabled title="Load a model first">
         <span class="btn-spinner hidden" id="genSpinner"></span>
-        <span class="btn-text" id="genBtnText">✨ Generate Artwork</span>
+        <span class="btn-text" id="genBtnText">⚡ Load Model to Generate</span>
       </button>
     </div>
   </div>
@@ -54,15 +57,120 @@
   </div>
 
   <!-- ============================================ -->
-  <!-- TAB 2: SAVED GALLERY (LAZY LOADED BY DATE)   -->
+  <!-- TAB 2: SAVED GALLERY (FOLDER FILE MANAGER)   -->
   <!-- ============================================ -->
   <div id="galleryPane" class="center-tab-pane hidden">
-    <div id="dateFilterBar" class="date-filter-bar hidden"></div>
+    <div id="galleryNavBar" class="gallery-nav-bar hidden"></div>
     <div id="galleryGrid" class="gallery-grid"></div>
     <div id="emptyGallery" class="empty-state hidden">
       <div class="empty-icon">📂</div>
       <h3 class="empty-title">No Saved Artworks Found</h3>
       <p class="empty-desc">Generated images are automatically organized by date inside <code>output/DD.MM.YYYY/</code>.</p>
+    </div>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- TAB 3: IMAGE EDIT WORKSPACE                  -->
+  <!-- ============================================ -->
+  <div id="editPane" class="center-tab-pane hidden">
+    <div id="emptyEditState" class="empty-state">
+      <div class="empty-icon">✏️</div>
+      <h3 class="empty-title">No Image Selected for Editing</h3>
+      <p class="empty-desc">Right-click any artwork in <strong>Studio Session</strong> or <strong>Gallery</strong> (or click its <strong>Edit</strong> button) to load it here.</p>
+    </div>
+
+    <div id="editWorkspace" class="edit-workspace hidden">
+      <div class="edit-stage-col">
+        <div class="edit-canvas-toolbar">
+          <div class="edit-tool-group">
+            <button type="button" id="editToolBrush" class="btn-subtle active" title="Paint area to edit with prompt">🖌️ Brush</button>
+            <button type="button" id="editToolObjectErase" class="btn-subtle" title="Paint object to remove from image">🪄 Object Eraser</button>
+            <button type="button" id="editToolErase" class="btn-subtle" title="Erase painted red mask">🧽 Mask Eraser</button>
+            <button type="button" id="editMaskUndoBtn" class="btn-subtle" title="Undo last stroke">↩️ Undo</button>
+            <button type="button" id="editMaskInvertBtn" class="btn-subtle" title="Invert mask (e.g. select background)">⇄ Invert</button>
+            <button type="button" id="editMaskClearBtn" class="btn-subtle" title="Clear mask">🗑️ Clear</button>
+          </div>
+          <label class="edit-brush-size">
+            <span>Size <strong id="editBrushSizeVal">36</strong>px</span>
+            <input type="range" id="editBrushSizeInput" min="6" max="140" value="36">
+          </label>
+        </div>
+
+        <div class="edit-canvas-stage" id="editCanvasStage">
+          <div class="edit-canvas-frame">
+            <img id="editBaseImg" class="edit-base-img" alt="Image being edited">
+            <canvas id="editMaskCanvas" class="edit-mask-canvas"></canvas>
+            <div id="editBrushCursor" class="edit-brush-cursor hidden"></div>
+          </div>
+          <div id="editProgressOverlay" class="edit-progress-overlay hidden">
+            <div class="edit-progress-label" id="editProgressText">Applying edit...</div>
+            <div class="progress-bar-track"><div class="progress-bar-fill" id="editProgressFill"></div></div>
+          </div>
+        </div>
+
+        <div class="edit-history-panel">
+          <div class="edit-history-header">
+            <span>🕒 Versions (click any version to undo / branch from it)</span>
+            <span id="editActiveFilename" class="edit-active-file"></span>
+          </div>
+          <div id="editHistoryStrip" class="edit-history-strip"></div>
+        </div>
+      </div>
+
+      <div class="edit-controls-col">
+        <div class="form-group">
+          <label class="form-label" for="editModeSelect">Edit Method</label>
+          <select id="editModeSelect" class="form-select">
+            <option value="inpaint">Masked Inpaint (Edit Painted Area)</option>
+            <option value="erase_object">🪄 Object Eraser (Remove Painted Area)</option>
+            <option value="img2img">Full Img2Img (Overall Tone / Lighting)</option>
+          </select>
+        </div>
+
+        <div class="form-group" id="editInpaintAreaGroup">
+          <label class="form-label" for="editInpaintAreaSelect">Inpaint Context</label>
+          <select id="editInpaintAreaSelect" class="form-select">
+            <option value="only_masked">Only Masked (High Detail Crop)</option>
+            <option value="whole_picture">Whole Picture (Global Context)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="editPromptInput">Edit Prompt</label>
+          <textarea id="editPromptInput" class="form-textarea" rows="4" placeholder="Describe what should appear or change (e.g., curly hair updo, ornate steel battleaxe, soft bokeh background)..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="editNegativeInput">Negative Prompt</label>
+          <textarea id="editNegativeInput" class="form-textarea" rows="2" placeholder="blurry, distorted, low quality..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <div class="range-header">
+            <label class="form-label" for="editDenoiseSlider">Denoise Strength</label>
+            <span class="range-val" id="editDenoiseVal">0.65</span>
+          </div>
+          <input type="range" id="editDenoiseSlider" min="0.15" max="0.95" step="0.05" value="0.65">
+          <div class="edit-strength-presets">
+            <button type="button" class="btn-subtle edit-denoise-preset" data-denoise="0.40">Retouch 0.40</button>
+            <button type="button" class="btn-subtle edit-denoise-preset" data-denoise="0.65">Shape/Hair 0.65</button>
+            <button type="button" class="btn-subtle edit-denoise-preset" data-denoise="0.85">Replace 0.85</button>
+          </div>
+        </div>
+
+        <div class="edit-params-row">
+          <div class="form-group">
+            <label class="form-label" for="editStepsInput">Steps</label>
+            <input type="number" id="editStepsInput" class="form-input" min="8" max="60" value="24">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editCfgInput">CFG</label>
+            <input type="number" id="editCfgInput" class="form-input" min="1" max="15" step="0.5" value="6.5">
+          </div>
+        </div>
+
+        <button type="button" id="applyEditBtn" class="btn-primary edit-apply-btn" disabled title="Load a model first">⚡ Load Model to Edit</button>
+      </div>
     </div>
   </div>
 </section>

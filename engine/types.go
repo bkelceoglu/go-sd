@@ -9,39 +9,67 @@ const (
 	EngineLora     = "lora"
 )
 
+// StyleRefSpec describes one staged style reference file path and its relative blend weight.
+type StyleRefSpec struct {
+	Path   string  `json:"path"`
+	Weight float64 `json:"weight"`
+}
+
+// SubjectRefSpec describes one staged subject/pet/object reference file path and conditioning parameters.
+type SubjectRefSpec struct {
+	Path     string  `json:"path"`
+	Strength float64 `json:"strength"`
+	Role     string  `json:"role,omitempty"`
+	Region   string  `json:"region,omitempty"`
+}
+
 // JobRequest represents a generation or control command sent to the worker.
 type JobRequest struct {
-	ID               string  `json:"id,omitempty"`
-	Prompt           string  `json:"prompt,omitempty"`
-	NegativePrompt   string  `json:"negative_prompt,omitempty"`
-	Width            int     `json:"width,omitzero"`
-	Height           int     `json:"height,omitzero"`
-	Steps            int     `json:"steps,omitzero"`
-	CFGScale         float64 `json:"cfg_scale,omitzero"`
-	Seed             int64   `json:"seed,omitzero"`
-	Scheduler        string  `json:"scheduler,omitempty"`
-	HiresEnabled     bool    `json:"hires_enabled,omitempty"`
-	HiresScale       float64 `json:"hires_scale,omitzero"`
-	HiresDenoise     float64 `json:"hires_denoise,omitzero"`
-	HiresSteps       int     `json:"hires_steps,omitzero"`
-	LoraPath         string  `json:"lora_path,omitempty"`
-	LoraWeight       float64 `json:"lora_weight,omitzero"`
-	DetailerEnabled  bool    `json:"detailer_enabled,omitempty"`
-	DetailerMode     string  `json:"detailer_mode,omitempty"`
-	DetailerDenoise  float64 `json:"detailer_denoise,omitzero"`
-	OutputPath       string  `json:"output_path,omitempty"`
-	StyleImagePath   string  `json:"style_image_path,omitempty"`
-	StyleStrength    float64 `json:"style_strength,omitzero"`
-	SubjectImagePath string  `json:"subject_image_path,omitempty"`
-	SubjectStrength  float64 `json:"subject_strength,omitzero"`
-	StyleLayoutRatio float64 `json:"style_layout_ratio,omitzero"`
-	IPRepoID         string  `json:"ip_repo_id,omitempty"`
-	IPSubfolder      string  `json:"ip_subfolder,omitempty"`
-	IPWeightName     string  `json:"ip_weight_name,omitempty"`
-	IPFaceWeightName string  `json:"ip_face_weight_name,omitempty"`
-	IPEncoderFolder  string  `json:"ip_encoder_folder,omitempty"`
-	IPCacheDir       string  `json:"ip_cache_dir,omitempty"`
-	Command          string  `json:"command,omitempty"`
+	ID               string           `json:"id,omitempty"`
+	Prompt           string           `json:"prompt,omitempty"`
+	NegativePrompt   string           `json:"negative_prompt,omitempty"`
+	Width            int              `json:"width,omitzero"`
+	Height           int              `json:"height,omitzero"`
+	DPI              int              `json:"dpi,omitzero"`
+	Steps            int              `json:"steps,omitzero"`
+	CFGScale         float64          `json:"cfg_scale,omitzero"`
+	Seed             int64            `json:"seed,omitzero"`
+	Scheduler        string           `json:"scheduler,omitempty"`
+	HiresEnabled     bool             `json:"hires_enabled,omitempty"`
+	HiresScale       float64          `json:"hires_scale,omitzero"`
+	HiresDenoise     float64          `json:"hires_denoise,omitzero"`
+	HiresSteps       int              `json:"hires_steps,omitzero"`
+	LoraPath         string           `json:"lora_path,omitempty"`
+	LoraWeight       float64          `json:"lora_weight,omitzero"`
+	DetailerEnabled  bool             `json:"detailer_enabled,omitempty"`
+	DetailerMode     string           `json:"detailer_mode,omitempty"`
+	DetailerDenoise  float64          `json:"detailer_denoise,omitzero"`
+	OutputPath       string           `json:"output_path,omitempty"`
+	StyleImagePath   string           `json:"style_image_path,omitempty"`
+	StyleImages      []StyleRefSpec   `json:"style_images,omitempty"`
+	StyleStrength    float64          `json:"style_strength,omitzero"`
+	StyleBlendMode   string           `json:"style_blend_mode,omitempty"`
+	SubjectImagePath string           `json:"subject_image_path,omitempty"`
+	SubjectImages    []SubjectRefSpec `json:"subject_images,omitempty"`
+	SubjectStrength  float64          `json:"subject_strength,omitzero"`
+	StyleLayoutRatio float64          `json:"style_layout_ratio,omitzero"`
+	FGModelRepo      string           `json:"fg_model_repo,omitempty"`
+	FGModelFile      string           `json:"fg_model_file,omitempty"`
+	IPRepoID         string           `json:"ip_repo_id,omitempty"`
+	IPSubfolder      string           `json:"ip_subfolder,omitempty"`
+	IPWeightName     string           `json:"ip_weight_name,omitempty"`
+	IPFaceWeightName string           `json:"ip_face_weight_name,omitempty"`
+	IPEncoderFolder  string           `json:"ip_encoder_folder,omitempty"`
+	IPCacheDir       string           `json:"ip_cache_dir,omitempty"`
+	EditSourcePath   string           `json:"edit_source_path,omitempty"`
+	EditMaskPath     string           `json:"edit_mask_path,omitempty"`
+	EditMode         string           `json:"edit_mode,omitempty"`
+	EditInpaintArea  string           `json:"edit_inpaint_area,omitempty"`
+	EditDenoise      float64          `json:"edit_denoise,omitzero"`
+	EditPadding      int              `json:"edit_padding,omitzero"`
+	EditMaskBlur     int              `json:"edit_mask_blur,omitzero"`
+	EditFillMasked   bool             `json:"edit_fill_masked,omitempty"`
+	Command          string           `json:"command,omitempty"`
 }
 
 // JobResult represents the completion or error payload returned by the worker.

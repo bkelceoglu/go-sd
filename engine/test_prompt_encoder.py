@@ -10,7 +10,7 @@ import unittest
 import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
-from prompt_encoder import encode_sdxl_prompts, parse_prompt_attention
+from prompt_encoder import _apply_token_weights, encode_sdxl_prompts, parse_prompt_attention
 
 
 class _MockTokenized:
@@ -128,6 +128,51 @@ class PromptEncoderTests(unittest.TestCase):
         self.assertEqual(out["prompt_embeds"].shape, (1, 77, 2048))
         self.assertFalse(torch.isnan(out["prompt_embeds"]).any().item())
         self.assertFalse(torch.isnan(out["pooled_prompt_embeds"]).any().item())
+
+    def test_zero_mean_hidden_states_do_not_explode_or_flip_sign(self) -> None:
+        torch.manual_seed(7)
+        hidden = torch.randn((1, 77, 768), dtype=torch.float32)
+        hidden = hidden - hidden.mean(dim=(-2, -1), keepdim=True) - 7e-4
+
+        weights = torch.ones((1, 77, 1), dtype=torch.float32)
+        weights[:, 1:6, :] = 1.3
+        weights[:, 6:10, :] = 1.4
+
+        # Ensure raw weighted signed mean actually crosses zero near zero.
+        raw_weighted_mean = float((hidden * weights).mean().item())
+        if raw_weighted_mean <= 0.0:
+            hidden[:, 1:10, :] += 0.015
+            hidden = hidden - hidden.mean(dim=(-2, -1), keepdim=True) - 7e-4
+            raw_weighted_mean = float((hidden * weights).mean().item())
+        self.assertGreater(raw_weighted_mean, 0.0)
+        self.assertLess(abs(raw_weighted_mean), 1e-2)
+
+        out = _apply_token_weights(hidden, weights)
+        self.assertFalse(torch.isnan(out).any().item())
+        self.assertFalse(torch.isinf(out).any().item())
+
+        orig_rms = float(torch.sqrt(hidden.square().mean()).item())
+        out_rms = float(torch.sqrt(out.square().mean()).item())
+        self.assertGreaterEqual(out_rms, 0.95 * orig_rms)
+        self.assertLessEqual(out_rms, 1.05 * orig_rms)
+
+        cos = float(
+            torch.nn.functional.cosine_similarity(
+                hidden.reshape(1, -1), out.reshape(1, -1), dim=-1
+            ).item()
+        )
+        self.assertGreater(cos, 0.95)
+
+        unweighted_ratio = float(
+            (hidden[:, 1:10, :].norm() / hidden[:, 10:20, :].norm()).item()
+        )
+        weighted_ratio = float(
+            (out[:, 1:10, :].norm() / out[:, 10:20, :].norm()).item()
+        )
+        self.assertGreater(weighted_ratio, unweighted_ratio)
+
+        ones = torch.ones((1, 77, 1), dtype=torch.float32)
+        self.assertTrue(torch.allclose(_apply_token_weights(hidden, ones), hidden))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,9 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 
 ## New Features
 
+- **Multi-Style Reference Blending (1–4 Images):** Upload multiple style artworks with independent blend weights and switch between **Balanced Blend** (norm-preserving CLIP embedding blend, minimal latency) and **Multi-Token Fusion** (`MultiIPAdapterImageProjection`).
+- **Multi-Subject / Pet / Object Extraction & Regional Composition (1–5 Images):** Independent dropdown for up to 5 human faces (YuNet/Haar crop), pets, fruits, or objects (CPU `onnxruntime` / offline OpenCV GrabCut background isolation with 0 MB GPU VRAM), composed into one scene via dynamic 2/3-slot IP-Adapter conditioning and soft feathered `IPAdapterMaskProcessor` regional masks. Automatic `up.block_0[1]` damping lets subjects render cleanly in the active Style Reference aesthetic.
+- **Live GPU/RAM Cost Estimator & Pre-Generation Confirmation Modal:** Real-time readout of estimated extra memory, render time multiplier, and active IP-Adapter slots driven by [`config/settings.json`](config/settings.json) (`GET /api/reference-config`), with a pre-render confirmation dialog when thresholds are exceeded.
 - **Style-from-Image Generator (`✨ Generate Style`):** Analyze any uploaded Style Reference image locally via zero-shot CLIP (`openai/clip-vit-base-patch32`) against [`config/style_taxonomy.json`](config/style_taxonomy.json) to generate a reusable positive/negative style preset, edit it in a preview modal, and save it to `styles/50_user_styles.json` with instant hot-reload.
 - **Civitai Model & LoRA Browser:** Dedicated **Civitai** tab inside Model Manager to search, filter (`Checkpoint` / `LoRA`, Base Model, Sort, NSFW toggle), and download `.safetensors` checkpoints (`models/Stable-diffusion/`) and LoRAs (`models/Lora/`) with live SSE progress and browser-side API key header authentication (never stored or logged server-side).
 - **Grouped Accordion Style Picker:** Style presets in `styles/` are automatically grouped by filename category into collapsible, color-coded accordions for faster navigation.
@@ -28,7 +31,7 @@ No Gradio overhead, no heavy startup, and **0 MB VRAM used until you actually lo
 - **2nd-Pass Hires.fix:** Optional LANCZOS upscale (`1.1x–2.0x`) + SDXL Img2Img refine pass sharing active model weights in VRAM.
 - **LoRA Adapters (`Auto` & Manual):** Discovers `.safetensors` LoRAs in `models/Lora/`, supports **Auto (Smart Match)** via `models/Lora/catalog.json` (plus filename-keyword fallback) and manual weight scaling (`0.10–1.50`), with in-memory adapter caching.
 - **ADetailer Region Refine (Optional):** Lazy-loaded NudeNet object detection + feathered SDXL inpaint refinement pass (`Faces + Anatomy`, `Faces Only`, or `Anatomy Only`).
-- **Dual IP-Adapter Plus:** Optional Style Reference and Subject/Face Identity image conditioning with automatic temporary file staging and cleanup.
+- **Multi-Slot IP-Adapter Plus:** Independent **Style Reference (1–4)** and **Subject / Pet / Object Reference (1–5)** accordions supporting multi-style blending, automatic CPU face/object extraction, soft regional attention masks, and automatic temporary file staging and cleanup.
 - **Extensible Presets:** Hot-reloaded style presets (`styles/`) and negative prompt presets (`negatives/`) with Append / Replace UI controls.
 - **Built-in Model Manager & Gallery:** Search **HuggingFace Hub and Civitai** to download Checkpoints, LoRAs (`models/Lora/`), or OpenVINO IR packages directly from the UI; browse date-organized outputs, lightbox viewer, and ZIP/CSV export bundles.
 

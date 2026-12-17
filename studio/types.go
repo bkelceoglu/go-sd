@@ -36,31 +36,49 @@ type ServerDeps struct {
 	IPAdapterCfg config.IPAdapter
 }
 
+// StyleImageInput represents one uploaded style reference image with its relative blend weight.
+type StyleImageInput struct {
+	Data   string  `json:"data"`
+	Weight float64 `json:"weight,omitzero"`
+}
+
+// SubjectImageInput represents one uploaded subject, pet, or object reference image.
+type SubjectImageInput struct {
+	Data     string  `json:"data"`
+	Strength float64 `json:"strength,omitzero"`
+	Role     string  `json:"role,omitempty"`
+	Region   string  `json:"region,omitempty"`
+}
+
 // GenerationRequest encapsulates image generation parameters submitted from the UI.
 type GenerationRequest struct {
-	Prompt           string  `json:"prompt"`
-	NegativePrompt   string  `json:"negative_prompt"`
-	PresetID         string  `json:"preset_id"`
-	Width            int     `json:"width"`
-	Height           int     `json:"height"`
-	Steps            int     `json:"steps"`
-	CFGScale         float64 `json:"cfg_scale"`
-	Seed             int64   `json:"seed"`
-	BatchCount       int     `json:"batch_count"`
-	Scheduler        string  `json:"scheduler,omitempty"`
-	HiresEnabled     bool    `json:"hires_enabled,omitempty"`
-	HiresScale       float64 `json:"hires_scale,omitzero"`
-	HiresDenoise     float64 `json:"hires_denoise,omitzero"`
-	HiresSteps       int     `json:"hires_steps,omitzero"`
-	LoraID           string  `json:"lora_id,omitempty"`
-	LoraWeight       float64 `json:"lora_weight,omitzero"`
-	DetailerEnabled  bool    `json:"detailer_enabled,omitempty"`
-	DetailerMode     string  `json:"detailer_mode,omitempty"`
-	DetailerDenoise  float64 `json:"detailer_denoise,omitzero"`
-	StyleImageData   string  `json:"style_image_data,omitempty"`
-	StyleStrength    float64 `json:"style_strength,omitzero"`
-	SubjectImageData string  `json:"subject_image_data,omitempty"`
-	SubjectStrength  float64 `json:"subject_strength,omitzero"`
+	Prompt           string              `json:"prompt"`
+	NegativePrompt   string              `json:"negative_prompt"`
+	PresetID         string              `json:"preset_id"`
+	Width            int                 `json:"width"`
+	Height           int                 `json:"height"`
+	DPI              int                 `json:"dpi,omitzero"`
+	Steps            int                 `json:"steps"`
+	CFGScale         float64             `json:"cfg_scale"`
+	Seed             int64               `json:"seed"`
+	BatchCount       int                 `json:"batch_count"`
+	Scheduler        string              `json:"scheduler,omitempty"`
+	HiresEnabled     bool                `json:"hires_enabled,omitempty"`
+	HiresScale       float64             `json:"hires_scale,omitzero"`
+	HiresDenoise     float64             `json:"hires_denoise,omitzero"`
+	HiresSteps       int                 `json:"hires_steps,omitzero"`
+	LoraID           string              `json:"lora_id,omitempty"`
+	LoraWeight       float64             `json:"lora_weight,omitzero"`
+	DetailerEnabled  bool                `json:"detailer_enabled,omitempty"`
+	DetailerMode     string              `json:"detailer_mode,omitempty"`
+	DetailerDenoise  float64             `json:"detailer_denoise,omitzero"`
+	StyleImageData   string              `json:"style_image_data,omitempty"`
+	StyleImages      []StyleImageInput   `json:"style_images,omitempty"`
+	StyleStrength    float64             `json:"style_strength,omitzero"`
+	StyleBlendMode   string              `json:"style_blend_mode,omitempty"`
+	SubjectImageData string              `json:"subject_image_data,omitempty"`
+	SubjectImages    []SubjectImageInput `json:"subject_images,omitempty"`
+	SubjectStrength  float64             `json:"subject_strength,omitzero"`
 }
 
 // GeneratedImage represents metadata of an artwork rendered or stored on disk.
@@ -123,4 +141,35 @@ type ModelLoadRequest struct {
 // DeleteGalleryRequest lists image filenames selected for deletion.
 type DeleteGalleryRequest struct {
 	Filenames []string `json:"filenames"`
+}
+
+// EditImageRequest holds parameters for editing an existing output image without overwriting it.
+type EditImageRequest struct {
+	SourceFilename string  `json:"source_filename"`
+	PresetID       string  `json:"preset_id,omitempty"`
+	Prompt         string  `json:"prompt"`
+	NegativePrompt string  `json:"negative_prompt,omitempty"`
+	Mode           string  `json:"mode,omitempty"`         // "inpaint" | "img2img"
+	InpaintArea    string  `json:"inpaint_area,omitempty"` // "only_masked" | "whole_picture"
+	Denoise        float64 `json:"denoise,omitempty"`
+	Padding        int     `json:"padding,omitempty"`
+	MaskBlur       int     `json:"mask_blur,omitempty"`
+	Steps          int     `json:"steps,omitempty"`
+	CFGScale       float64 `json:"cfg_scale,omitempty"`
+	Seed           int64   `json:"seed,omitempty"`
+	Scheduler      string  `json:"scheduler,omitempty"`
+	MaskDataURL    string  `json:"mask_data_url,omitempty"`
+}
+
+// ReferenceConfigResponse exposes externalized reference limits and cost parameters to the UI.
+type ReferenceConfigResponse struct {
+	MaxStyleImages         int                   `json:"max_style_images"`
+	MaxSubjectImages       int                   `json:"max_subject_images"`
+	DefaultStyleBlendMode  string                `json:"default_style_blend_mode"`
+	DefaultStyleStrength   float64               `json:"default_style_strength"`
+	DefaultSubjectStrength float64               `json:"default_subject_strength"`
+	CanvasPresets          []config.CanvasPreset `json:"canvas_presets"`
+	DefaultDPI             int                   `json:"default_dpi"`
+	DPIOptions             []int                 `json:"dpi_options"`
+	Cost                   config.ReferenceCost  `json:"cost"`
 }

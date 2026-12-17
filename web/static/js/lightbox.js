@@ -1,14 +1,26 @@
+import { state } from './state.js?v=27';
+
 let currentImage = null;
 
-export function initLightbox(onDeleteSingle) {
+export function initLightbox(onDeleteSingle, onEditSingle) {
   const modal = document.getElementById('lightboxModal');
   const closeBtn = document.getElementById('closeLightboxBtn');
   const deleteBtn = document.getElementById('lightboxDeleteBtn');
+  const editBtn = document.getElementById('lightboxEditBtn');
 
   closeBtn.addEventListener('click', closeLightbox);
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeLightbox();
   });
+
+  if (editBtn) {
+    editBtn.addEventListener('click', () => {
+      if (!currentImage) return;
+      const target = currentImage;
+      closeLightbox();
+      if (onEditSingle) onEditSingle(target);
+    });
+  }
 
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
@@ -39,6 +51,12 @@ export function openLightbox(img) {
   const seedEl = document.getElementById('lightboxSeed');
   const timeEl = document.getElementById('lightboxTime');
   const dlBtn = document.getElementById('lightboxDownloadBtn');
+  const editBtn = document.getElementById('lightboxEditBtn');
+  if (editBtn) {
+    const isReady = Boolean(state.status && state.status.ready);
+    editBtn.disabled = !isReady;
+    editBtn.title = isReady ? 'Edit this image' : 'Load a model first';
+  }
 
   imgEl.src = img.url;
   promptEl.textContent = img.prompt;

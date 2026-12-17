@@ -7,7 +7,7 @@ export const state = {
   gallery: [],
   galleryLoaded: false,
   activeCenterTab: 'session',
-  selectedDateFolder: 'all',
+  selectedDateFolder: null,
   selectedFiles: new Set(),
   isGenerating: false,
   isExporting: false,

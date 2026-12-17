@@ -1,13 +1,46 @@
-import { generateArtStream } from './api.js?v=21';
-import { state } from './state.js?v=21';
+import { generateArtStream } from './api.js?v=22';
+import { state } from './state.js?v=27';
 import { focusModelPanel } from './model_manager.js?v=21';
+import { DEFAULT_REFERENCE_CONFIG, estimateGenerationCost } from './cost_estimator.js?v=2';
 
 let loadedLoras = [];
+let refConfig = structuredClone(DEFAULT_REFERENCE_CONFIG);
 
 const refState = {
-  styleDataURL: '',
-  subjectDataURL: ''
+  styleItems: [],
+  subjectItems: []
 };
+
+export function applyReferenceConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return;
+  refConfig = {
+    ...DEFAULT_REFERENCE_CONFIG,
+    ...cfg,
+    cost: { ...DEFAULT_REFERENCE_CONFIG.cost, ...(cfg.cost || {}) }
+  };
+
+  const styleMaxEl = document.getElementById('styleMaxLabel');
+  if (styleMaxEl) styleMaxEl.textContent = String(refConfig.max_style_images);
+  const subjectMaxEl = document.getElementById('subjectMaxLabel');
+  if (subjectMaxEl) subjectMaxEl.textContent = String(refConfig.max_subject_images);
+
+  if (refState.styleItems.length === 0) {
+    const blendSelect = document.getElementById('styleBlendModeSelect');
+    if (blendSelect && refConfig.default_style_blend_mode) {
+      blendSelect.value = refConfig.default_style_blend_mode;
+    }
+    const strengthInput = document.getElementById('styleStrengthInput');
+    const strengthVal = document.getElementById('styleStrengthVal');
+    if (strengthInput && refConfig.default_style_strength > 0) {
+      strengthInput.value = Number(refConfig.default_style_strength).toFixed(2);
+      if (strengthVal) strengthVal.textContent = strengthInput.value;
+    }
+  }
+  populateCanvasPresets(refConfig.canvas_presets);
+  populateDpiOptions(refConfig.dpi_options, refConfig.default_dpi);
+  syncCanvasAndDpiSummary();
+  refreshCostEstimator();
+}
 
 export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyzeStyle) {
   const form = document.getElementById('generatorForm');
@@ -19,7 +52,6 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
   const cfgVal = document.getElementById('cfgVal');
   const randomSeedBtn = document.getElementById('randomSeedBtn');
   const seedInput = document.getElementById('seedInput');
-  const dimButtons = document.querySelectorAll('.dim-btn');
   const widthInput = document.getElementById('widthInput');
   const heightInput = document.getElementById('heightInput');
   const genBtn = document.getElementById('generateBtn');
@@ -28,35 +60,9 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
 
   const switchGeneratorTab = initGeneratorTabs();
 
-  initReferenceSlot({
-    slotKey: 'styleDataURL',
-    dropzoneId: 'styleDropzone',
-    fileInputId: 'styleFileInput',
-    emptyId: 'styleEmptyPrompt',
-    previewBoxId: 'stylePreviewBox',
-    previewImgId: 'styleRefPreviewImg',
-    filenameId: 'styleRefFilename',
-    clearBtnId: 'clearStyleRefBtn',
-    sliderWrapId: 'styleStrengthWrap',
-    sliderId: 'styleStrengthInput',
-    sliderValId: 'styleStrengthVal',
-    onError
-  });
-
-  initReferenceSlot({
-    slotKey: 'subjectDataURL',
-    dropzoneId: 'subjectDropzone',
-    fileInputId: 'subjectFileInput',
-    emptyId: 'subjectEmptyPrompt',
-    previewBoxId: 'subjectPreviewBox',
-    previewImgId: 'subjectRefPreviewImg',
-    filenameId: 'subjectRefFilename',
-    clearBtnId: 'clearSubjectRefBtn',
-    sliderWrapId: 'subjectStrengthWrap',
-    sliderId: 'subjectStrengthInput',
-    sliderValId: 'subjectStrengthVal',
-    onError
-  });
+  initStyleReferences(onError);
+  initSubjectReferences(onError);
+  initCanvasAndDpiControls();
 
   stepsInput.addEventListener('input', (e) => {
     stepsVal.textContent = e.target.value;
@@ -72,6 +78,7 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
   const hiresDenoiseVal = document.getElementById('hiresDenoiseVal');
   hiresScaleInput?.addEventListener('input', (e) => {
     if (hiresScaleVal) hiresScaleVal.textContent = `${parseFloat(e.target.value).toFixed(2)}x`;
+    syncCanvasAndDpiSummary();
   });
   hiresDenoiseInput?.addEventListener('input', (e) => {
     if (hiresDenoiseVal) hiresDenoiseVal.textContent = parseFloat(e.target.value).toFixed(2);
@@ -98,16 +105,25 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
   });
   syncToggleGroup(detailerEnabledInput, [detailerModeSelect, detailerDenoiseInput]);
 
+  hiresEnabledInput?.addEventListener('change', () => {
+    syncCanvasAndDpiSummary();
+    refreshCostEstimator();
+  });
+  detailerEnabledInput?.addEventListener('change', refreshCostEstimator);
+  document.getElementById('styleBlendModeSelect')?.addEventListener('change', refreshCostEstimator);
+  document.getElementById('batchCountSelect')?.addEventListener('change', refreshCostEstimator);
+
   const genStyleBtn = document.getElementById('generateStyleFromRefBtn');
   const analyzeSpinner = document.getElementById('analyzeStyleSpinner');
   const analyzeBtnText = document.getElementById('analyzeStyleBtnText');
   genStyleBtn?.addEventListener('click', async () => {
-    if (!refState.styleDataURL || !onAnalyzeStyle) return;
+    const primaryStyle = refState.styleItems[0]?.dataURL;
+    if (!primaryStyle || !onAnalyzeStyle) return;
     genStyleBtn.disabled = true;
     analyzeSpinner?.classList.remove('hidden');
     if (analyzeBtnText) analyzeBtnText.textContent = 'Analyzing Style...';
     try {
-      await onAnalyzeStyle(refState.styleDataURL);
+      await onAnalyzeStyle(primaryStyle);
     } finally {
       genStyleBtn.disabled = false;
       analyzeSpinner?.classList.add('hidden');
@@ -117,15 +133,6 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
 
   randomSeedBtn.addEventListener('click', () => {
     seedInput.value = Math.floor(Math.random() * 2147483647);
-  });
-
-  dimButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      dimButtons.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      widthInput.value = btn.dataset.w;
-      heightInput.value = btn.dataset.h;
-    });
   });
 
   form.addEventListener('submit', async (e) => {
@@ -144,6 +151,12 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
       if (onError) onError('Model is in standby mode. Please click "⚡ Load Model" to activate the GPU engine.');
       focusModelPanel();
       return;
+    }
+
+    const est = getCurrentCostEstimate();
+    if (est.needsConfirm) {
+      const confirmed = await requestCostConfirmation(est);
+      if (!confirmed) return;
     }
 
     setGenerating(true);
@@ -210,13 +223,14 @@ export function initGenerator(onStart, onProgress, onSuccess, onError, onAnalyze
 }
 
 function buildGenerationPayload(presetSelect, widthInput, heightInput, stepsInput, cfgInput, seedInput) {
-  const hasStyleRef = Boolean(refState.styleDataURL);
+  const hasStyleRef = refState.styleItems.length > 0;
   const payload = {
     prompt: document.getElementById('promptInput').value.trim(),
     negative_prompt: document.getElementById('negativePromptInput').value.trim(),
     preset_id: hasStyleRef ? 'raw_custom' : presetSelect.value,
     width: parseInt(widthInput.value, 10),
     height: parseInt(heightInput.value, 10),
+    dpi: parseInt(document.getElementById('outputDpiSelect')?.value || String(refConfig.default_dpi || 72), 10),
     steps: parseInt(stepsInput.value, 10),
     cfg_scale: parseFloat(cfgInput.value),
     seed: parseInt(seedInput.value, 10),
@@ -232,13 +246,22 @@ function buildGenerationPayload(presetSelect, widthInput, heightInput, stepsInpu
     detailer_denoise: parseFloat(document.getElementById('detailerDenoiseInput')?.value || '0.35')
   };
 
-  if (refState.styleDataURL) {
-    payload.style_image_data = refState.styleDataURL;
+  if (hasStyleRef) {
+    payload.style_images = refState.styleItems.map(item => ({
+      data: item.dataURL,
+      weight: item.weight
+    }));
     payload.style_strength = parseFloat(document.getElementById('styleStrengthInput').value);
+    payload.style_blend_mode = document.getElementById('styleBlendModeSelect')?.value || 'balanced';
   }
-  if (refState.subjectDataURL) {
-    payload.subject_image_data = refState.subjectDataURL;
-    payload.subject_strength = parseFloat(document.getElementById('subjectStrengthInput').value);
+  if (refState.subjectItems.length > 0) {
+    payload.subject_images = refState.subjectItems.map(item => ({
+      data: item.dataURL,
+      strength: item.strength,
+      role: item.role,
+      region: item.region
+    }));
+    payload.subject_strength = refState.subjectItems[0].strength;
   }
   return payload;
 }
@@ -261,25 +284,161 @@ function initGeneratorTabs() {
   return activate;
 }
 
-function initReferenceSlot(cfg) {
-  const dropzone = document.getElementById(cfg.dropzoneId);
-  const fileInput = document.getElementById(cfg.fileInputId);
-  const emptyEl = document.getElementById(cfg.emptyId);
-  const previewBox = document.getElementById(cfg.previewBoxId);
-  const previewImg = document.getElementById(cfg.previewImgId);
-  const filenameEl = document.getElementById(cfg.filenameId);
-  const clearBtn = document.getElementById(cfg.clearBtnId);
-  const sliderWrap = document.getElementById(cfg.sliderWrapId);
-  const slider = document.getElementById(cfg.sliderId);
-  const sliderVal = document.getElementById(cfg.sliderValId);
+function snapDim(val) {
+  const num = parseInt(val, 10);
+  if (Number.isNaN(num)) return 1024;
+  const clamped = Math.max(512, Math.min(2048, num));
+  return Math.floor(clamped / 8) * 8;
+}
 
-  if (!dropzone || !fileInput) return;
+function dpiOptionLabel(dpi) {
+  switch (Number(dpi)) {
+    case 72: return '72 DPI (Default / Screen)';
+    case 150: return '150 DPI (Draft Print)';
+    case 300: return '300 DPI (High-Res Print)';
+    case 600: return '600 DPI (Fine Art)';
+    default: return `${dpi} DPI`;
+  }
+}
 
-  slider?.addEventListener('input', (e) => {
-    if (sliderVal) sliderVal.textContent = parseFloat(e.target.value).toFixed(2);
+function populateCanvasPresets(presets) {
+  const select = document.getElementById('canvasPresetSelect');
+  if (!select) return;
+  const list = Array.isArray(presets) && presets.length > 0 ? presets : DEFAULT_REFERENCE_CONFIG.canvas_presets;
+  const prev = select.value;
+  select.innerHTML = '';
+
+  list.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.label;
+    opt.dataset.w = String(p.width);
+    opt.dataset.h = String(p.height);
+    select.appendChild(opt);
   });
 
-  dropzone.addEventListener('click', () => fileInput.click());
+  const customOpt = document.createElement('option');
+  customOpt.value = 'custom';
+  customOpt.textContent = 'Custom (W × H)';
+  select.appendChild(customOpt);
+
+  if ([...select.options].some(o => o.value === prev)) {
+    select.value = prev;
+  } else {
+    select.value = list[0].id;
+  }
+}
+
+function populateDpiOptions(options, defaultDpi) {
+  const select = document.getElementById('outputDpiSelect');
+  if (!select) return;
+  const list = Array.isArray(options) && options.length > 0 ? options : DEFAULT_REFERENCE_CONFIG.dpi_options;
+  const prev = parseInt(select.value, 10);
+  select.innerHTML = '';
+
+  list.forEach(dpiVal => {
+    const opt = document.createElement('option');
+    opt.value = String(dpiVal);
+    opt.textContent = dpiOptionLabel(dpiVal);
+    select.appendChild(opt);
+  });
+
+  if (list.includes(prev)) {
+    select.value = String(prev);
+  } else if (list.includes(Number(defaultDpi))) {
+    select.value = String(defaultDpi);
+  }
+}
+
+function syncCanvasAndDpiSummary() {
+  const w = parseInt(document.getElementById('widthInput')?.value || '1024', 10);
+  const h = parseInt(document.getElementById('heightInput')?.value || '1024', 10);
+  const dpi = parseInt(document.getElementById('outputDpiSelect')?.value || String(refConfig.default_dpi || 72), 10);
+
+  const canvasBadge = document.getElementById('canvasResBadge');
+  if (canvasBadge) canvasBadge.textContent = `${w}×${h}`;
+  const dpiBadge = document.getElementById('outputDpiBadge');
+  if (dpiBadge) dpiBadge.textContent = `${dpi} DPI`;
+
+  const hintEl = document.getElementById('dpiPrintSizeHint');
+  if (!hintEl) return;
+  const hiresOn = Boolean(document.getElementById('hiresEnabledInput')?.checked);
+  const hiresScale = hiresOn ? parseFloat(document.getElementById('hiresScaleInput')?.value || '1.5') : 1.0;
+  const outW = Math.floor((w * hiresScale) / 8) * 8;
+  const outH = Math.floor((h * hiresScale) / 8) * 8;
+  const cmW = ((outW / dpi) * 2.54).toFixed(1);
+  const cmH = ((outH / dpi) * 2.54).toFixed(1);
+  const inW = (outW / dpi).toFixed(1);
+  const inH = (outH / dpi).toFixed(1);
+  hintEl.textContent = `Output ${outW}×${outH} px @ ${dpi} DPI ≈ ${cmW} × ${cmH} cm (${inW}×${inH} in)`;
+}
+
+function initCanvasAndDpiControls() {
+  populateCanvasPresets(refConfig.canvas_presets);
+  populateDpiOptions(refConfig.dpi_options, refConfig.default_dpi);
+
+  const presetSelect = document.getElementById('canvasPresetSelect');
+  const customRow = document.getElementById('customCanvasRow');
+  const customW = document.getElementById('customWidthInput');
+  const customH = document.getElementById('customHeightInput');
+  const widthInput = document.getElementById('widthInput');
+  const heightInput = document.getElementById('heightInput');
+  const dpiSelect = document.getElementById('outputDpiSelect');
+
+  const applyCustomDims = (commitSnap) => {
+    const w = snapDim(customW?.value);
+    const h = snapDim(customH?.value);
+    if (commitSnap && customW) customW.value = String(w);
+    if (commitSnap && customH) customH.value = String(h);
+    if (widthInput) widthInput.value = String(w);
+    if (heightInput) heightInput.value = String(h);
+    syncCanvasAndDpiSummary();
+  };
+
+  presetSelect?.addEventListener('change', () => {
+    const isCustom = presetSelect.value === 'custom';
+    customRow?.classList.toggle('hidden', !isCustom);
+    if (isCustom) {
+      applyCustomDims(true);
+      return;
+    }
+    const chosen = presetSelect.selectedOptions?.[0];
+    if (chosen && widthInput && heightInput) {
+      widthInput.value = chosen.dataset.w || '1024';
+      heightInput.value = chosen.dataset.h || '1024';
+      if (customW) customW.value = widthInput.value;
+      if (customH) customH.value = heightInput.value;
+    }
+    syncCanvasAndDpiSummary();
+  });
+
+  customW?.addEventListener('input', () => applyCustomDims(false));
+  customH?.addEventListener('input', () => applyCustomDims(false));
+  customW?.addEventListener('blur', () => applyCustomDims(true));
+  customH?.addEventListener('blur', () => applyCustomDims(true));
+  dpiSelect?.addEventListener('change', syncCanvasAndDpiSummary);
+  syncCanvasAndDpiSummary();
+}
+
+function initStyleReferences(onError) {
+  const dropzone = document.getElementById('styleDropzone');
+  const fileInput = document.getElementById('styleFileInput');
+  const clearBtn = document.getElementById('clearStyleRefBtn');
+  const strengthInput = document.getElementById('styleStrengthInput');
+  const strengthVal = document.getElementById('styleStrengthVal');
+  if (!dropzone || !fileInput) return;
+
+  strengthInput?.addEventListener('input', (e) => {
+    if (strengthVal) strengthVal.textContent = parseFloat(e.target.value).toFixed(2);
+  });
+
+  dropzone.addEventListener('click', () => {
+    if (refState.styleItems.length >= refConfig.max_style_images) {
+      if (onError) onError(`Maximum ${refConfig.max_style_images} style reference images allowed.`);
+      return;
+    }
+    fileInput.click();
+  });
   dropzone.addEventListener('dragover', (e) => {
     e.preventDefault();
     dropzone.classList.add('dragover');
@@ -288,64 +447,447 @@ function initReferenceSlot(cfg) {
   dropzone.addEventListener('drop', async (e) => {
     e.preventDefault();
     dropzone.classList.remove('dragover');
-    const file = e.dataTransfer?.files?.[0];
-    if (file) await applySelectedFile(file);
+    if (e.dataTransfer?.files?.length) {
+      await addStyleFiles(e.dataTransfer.files, onError);
+    }
   });
-
   fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    if (file) await applySelectedFile(file);
+    if (fileInput.files?.length) {
+      await addStyleFiles(fileInput.files, onError);
+      fileInput.value = '';
+    }
   });
-
   clearBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
-    refState[cfg.slotKey] = '';
+    refState.styleItems = [];
     fileInput.value = '';
-    previewImg.src = '';
-    filenameEl.textContent = '';
-    emptyEl?.classList.remove('hidden');
-    previewBox?.classList.add('hidden');
-    clearBtn.classList.add('hidden');
-    sliderWrap?.classList.add('hidden');
-    updateRefActiveBadge();
+    renderStyleItemsList();
   });
+}
 
-  async function applySelectedFile(file) {
+async function addStyleFiles(fileList, onError) {
+  const maxStyles = refConfig.max_style_images;
+  const files = Array.from(fileList);
+  const available = maxStyles - refState.styleItems.length;
+  if (available <= 0) {
+    if (onError) onError(`Maximum ${maxStyles} style reference images allowed.`);
+    return;
+  }
+  if (files.length > available && onError) {
+    onError(`Maximum ${maxStyles} style reference images allowed. Only added ${available}.`);
+  }
+  for (const file of files.slice(0, available)) {
     try {
-      const normalized = await normalizeImageToJPEGDataURL(file, 1536);
-      refState[cfg.slotKey] = normalized;
-      previewImg.src = normalized;
-      filenameEl.textContent = file.name;
-      emptyEl?.classList.add('hidden');
-      previewBox?.classList.remove('hidden');
-      clearBtn?.classList.remove('hidden');
-      sliderWrap?.classList.remove('hidden');
-      updateRefActiveBadge();
+      const dataURL = await normalizeImageToJPEGDataURL(file, 1536);
+      refState.styleItems.push({ name: file.name, dataURL, weight: 1.0 });
     } catch (err) {
-      if (cfg.onError) cfg.onError(err.message || 'Could not load reference image');
+      if (onError) onError(err.message || 'Could not load style reference image');
     }
   }
+  renderStyleItemsList();
+}
+
+function buildStyleItemCard(item, idx) {
+  const card = document.createElement('div');
+  card.className = 'ref-item-card';
+
+  const top = document.createElement('div');
+  top.className = 'ref-item-top';
+
+  const thumb = document.createElement('img');
+  thumb.className = 'ref-item-thumb';
+  thumb.src = item.dataURL;
+  thumb.alt = item.name;
+
+  const info = document.createElement('div');
+  info.className = 'ref-item-info';
+
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'ref-item-name';
+  nameSpan.textContent = item.name;
+
+  const weightRow = document.createElement('div');
+  weightRow.className = 'ref-item-weight-row';
+  const weightLbl = document.createElement('span');
+  weightLbl.textContent = `Weight ${item.weight.toFixed(2)}`;
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.min = '0.10';
+  slider.max = '1.00';
+  slider.step = '0.05';
+  slider.value = item.weight.toFixed(2);
+  slider.addEventListener('input', (e) => {
+    item.weight = parseFloat(e.target.value);
+    weightLbl.textContent = `Weight ${item.weight.toFixed(2)}`;
+  });
+  weightRow.append(weightLbl, slider);
+  info.append(nameSpan, weightRow);
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'ref-item-remove';
+  removeBtn.title = 'Remove style image';
+  removeBtn.textContent = '✕';
+  removeBtn.addEventListener('click', () => {
+    refState.styleItems.splice(idx, 1);
+    renderStyleItemsList();
+  });
+
+  top.append(thumb, info, removeBtn);
+  card.appendChild(top);
+  return card;
+}
+
+function renderStyleItemsList() {
+  const count = refState.styleItems.length;
+  const listEl = document.getElementById('styleItemsList');
+  const emptyPrompt = document.getElementById('styleEmptyPrompt');
+  const addMorePrompt = document.getElementById('styleAddMorePrompt');
+  const slotCounter = document.getElementById('styleSlotCounter');
+  const dropzone = document.getElementById('styleDropzone');
+  const clearBtn = document.getElementById('clearStyleRefBtn');
+  const blendWrap = document.getElementById('styleBlendModeWrap');
+  const strengthWrap = document.getElementById('styleStrengthWrap');
+
+  if (listEl) {
+    listEl.innerHTML = '';
+    refState.styleItems.forEach((item, idx) => listEl.appendChild(buildStyleItemCard(item, idx)));
+    listEl.classList.toggle('hidden', count === 0);
+  }
+  const maxStyles = refConfig.max_style_images;
+  emptyPrompt?.classList.toggle('hidden', count > 0);
+  addMorePrompt?.classList.toggle('hidden', count === 0 || count >= maxStyles);
+  dropzone?.classList.toggle('hidden', count >= maxStyles);
+  dropzone?.classList.toggle('ref-dropzone-compact', count > 0 && count < maxStyles);
+  if (slotCounter) slotCounter.textContent = `${count}/${maxStyles}`;
+
+  clearBtn?.classList.toggle('hidden', count === 0);
+  blendWrap?.classList.toggle('hidden', count < 2);
+  strengthWrap?.classList.toggle('hidden', count === 0);
+  updateRefActiveBadge();
+}
+
+function initSubjectReferences(onError) {
+  const dropzone = document.getElementById('subjectDropzone');
+  const fileInput = document.getElementById('subjectFileInput');
+  const clearBtn = document.getElementById('clearSubjectRefBtn');
+  if (!dropzone || !fileInput) return;
+
+  dropzone.addEventListener('click', () => {
+    if (refState.subjectItems.length >= refConfig.max_subject_images) {
+      if (onError) onError(`Maximum ${refConfig.max_subject_images} subject reference images allowed.`);
+      return;
+    }
+    fileInput.click();
+  });
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer?.files?.length) {
+      await addSubjectFiles(e.dataTransfer.files, onError);
+    }
+  });
+  fileInput.addEventListener('change', async () => {
+    if (fileInput.files?.length) {
+      await addSubjectFiles(fileInput.files, onError);
+      fileInput.value = '';
+    }
+  });
+  clearBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    refState.subjectItems = [];
+    fileInput.value = '';
+    renderSubjectItemsList();
+  });
+}
+
+async function addSubjectFiles(fileList, onError) {
+  const maxSubjects = refConfig.max_subject_images;
+  const defaultStrength = Number(refConfig.default_subject_strength) || 0.75;
+  const files = Array.from(fileList);
+  const available = maxSubjects - refState.subjectItems.length;
+  if (available <= 0) {
+    if (onError) onError(`Maximum ${maxSubjects} subject reference images allowed.`);
+    return;
+  }
+  if (files.length > available && onError) {
+    onError(`Maximum ${maxSubjects} subject reference images allowed. Only added ${available}.`);
+  }
+  for (const file of files.slice(0, available)) {
+    try {
+      const dataURL = await normalizeImageToJPEGDataURL(file, 1536);
+      refState.subjectItems.push({
+        name: file.name,
+        dataURL,
+        strength: defaultStrength,
+        role: 'auto',
+        region: 'auto'
+      });
+    } catch (err) {
+      if (onError) onError(err.message || 'Could not load subject reference image');
+    }
+  }
+  renderSubjectItemsList();
+}
+
+function createRefSelect(options, currentVal, onChange) {
+  const sel = document.createElement('select');
+  sel.className = 'ref-item-select';
+  options.forEach(([value, label]) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    if (value === currentVal) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.addEventListener('change', (e) => onChange(e.target.value));
+  return sel;
+}
+
+function buildSubjectItemCard(item, idx) {
+  const card = document.createElement('div');
+  card.className = 'ref-item-card';
+
+  const top = document.createElement('div');
+  top.className = 'ref-item-top';
+
+  const thumb = document.createElement('img');
+  thumb.className = 'ref-item-thumb';
+  thumb.src = item.dataURL;
+  thumb.alt = item.name;
+
+  const info = document.createElement('div');
+  info.className = 'ref-item-info';
+
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'ref-item-name';
+  nameSpan.textContent = item.name;
+
+  const fidelityRow = document.createElement('div');
+  fidelityRow.className = 'ref-item-weight-row';
+  const fidelityLbl = document.createElement('span');
+  fidelityLbl.textContent = `Fidelity ${item.strength.toFixed(2)}`;
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.min = '0.20';
+  slider.max = '1.20';
+  slider.step = '0.05';
+  slider.value = item.strength.toFixed(2);
+  slider.addEventListener('input', (e) => {
+    item.strength = parseFloat(e.target.value);
+    fidelityLbl.textContent = `Fidelity ${item.strength.toFixed(2)}`;
+  });
+  fidelityRow.append(fidelityLbl, slider);
+  info.append(nameSpan, fidelityRow);
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'ref-item-remove';
+  removeBtn.title = 'Remove subject image';
+  removeBtn.textContent = '✕';
+  removeBtn.addEventListener('click', () => {
+    refState.subjectItems.splice(idx, 1);
+    renderSubjectItemsList();
+  });
+
+  top.append(thumb, info, removeBtn);
+
+  const selectRow = document.createElement('div');
+  selectRow.className = 'ref-item-select-row';
+  const roleSelect = createRefSelect(
+    [
+      ['auto', 'Role: Auto'],
+      ['face', 'Role: Face'],
+      ['object', 'Role: Pet / Object']
+    ],
+    item.role,
+    (val) => {
+      item.role = val;
+      refreshCostEstimator();
+    }
+  );
+  const regionSelect = createRefSelect(
+    [
+      ['auto', 'Pos: Auto'],
+      ['left', 'Pos: Left'],
+      ['right', 'Pos: Right'],
+      ['center', 'Pos: Center'],
+      ['top_left', 'Pos: Top-Left'],
+      ['top_right', 'Pos: Top-Right'],
+      ['full', 'Pos: Full']
+    ],
+    item.region,
+    (val) => { item.region = val; }
+  );
+  selectRow.append(roleSelect, regionSelect);
+
+  card.append(top, selectRow);
+  return card;
+}
+
+function renderSubjectItemsList() {
+  const count = refState.subjectItems.length;
+  const listEl = document.getElementById('subjectItemsList');
+  const emptyPrompt = document.getElementById('subjectEmptyPrompt');
+  const addMorePrompt = document.getElementById('subjectAddMorePrompt');
+  const slotCounter = document.getElementById('subjectSlotCounter');
+  const dropzone = document.getElementById('subjectDropzone');
+  const clearBtn = document.getElementById('clearSubjectRefBtn');
+
+  if (listEl) {
+    listEl.innerHTML = '';
+    refState.subjectItems.forEach((item, idx) => listEl.appendChild(buildSubjectItemCard(item, idx)));
+    listEl.classList.toggle('hidden', count === 0);
+  }
+  const maxSubjects = refConfig.max_subject_images;
+  emptyPrompt?.classList.toggle('hidden', count > 0);
+  addMorePrompt?.classList.toggle('hidden', count === 0 || count >= maxSubjects);
+  dropzone?.classList.toggle('hidden', count >= maxSubjects);
+  dropzone?.classList.toggle('ref-dropzone-compact', count > 0 && count < maxSubjects);
+  if (slotCounter) slotCounter.textContent = `${count}/${maxSubjects}`;
+
+  clearBtn?.classList.toggle('hidden', count === 0);
+  updateRefActiveBadge();
+}
+
+function setRefBadgeCount(badgeId, count) {
+  const badge = document.getElementById(badgeId);
+  if (!badge) return;
+  if (count <= 0) {
+    badge.classList.add('hidden');
+    badge.textContent = '0 Active';
+    return;
+  }
+  badge.textContent = `${count} Active`;
+  badge.classList.remove('hidden');
 }
 
 function updateRefActiveBadge() {
-  const badge = document.getElementById('refActiveBadge');
-  const count = (refState.styleDataURL ? 1 : 0) + (refState.subjectDataURL ? 1 : 0);
-  if (badge) {
-    if (count === 0) {
-      badge.classList.add('hidden');
+  setRefBadgeCount('styleRefActiveBadge', refState.styleItems.length);
+  setRefBadgeCount('subjectRefActiveBadge', refState.subjectItems.length);
+  syncStylePresetLock();
+  refreshCostEstimator();
+}
+
+function getCurrentCostEstimate() {
+  return estimateGenerationCost(
+    {
+      styleCount: refState.styleItems.length,
+      styleBlendMode: document.getElementById('styleBlendModeSelect')?.value || refConfig.default_style_blend_mode,
+      subjectItems: refState.subjectItems,
+      hiresEnabled: Boolean(document.getElementById('hiresEnabledInput')?.checked),
+      detailerEnabled: Boolean(document.getElementById('detailerEnabledInput')?.checked),
+      batchCount: parseInt(document.getElementById('batchCountSelect')?.value || '1', 10)
+    },
+    refConfig.cost
+  );
+}
+
+function refreshCostEstimator() {
+  const bar = document.getElementById('refCostBar');
+  if (!bar) return;
+  const est = getCurrentCostEstimate();
+  if (est.totalRefs === 0) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  const tierEl = document.getElementById('refCostTierBadge');
+  if (tierEl) {
+    tierEl.textContent = est.tierLabel;
+    tierEl.className = `ref-cost-tier tier-${est.tier}`;
+  }
+  const ramEl = document.getElementById('refCostRamVal');
+  if (ramEl) ramEl.textContent = `+${est.extraRamGB.toFixed(1)} GB`;
+  const multEl = document.getElementById('refCostMultVal');
+  if (multEl) multEl.textContent = `~${est.multiplier.toFixed(2)}x`;
+  const slotEl = document.getElementById('refCostSlotVal');
+  if (slotEl) slotEl.textContent = `${est.slotCount}-Slot`;
+  const channelsEl = document.getElementById('refCostChannels');
+  if (channelsEl) channelsEl.textContent = est.channels.join(' • ');
+}
+
+function requestCostConfirmation(est) {
+  const modal = document.getElementById('costConfirmModal');
+  const confirmBtn = document.getElementById('confirmCostModalBtn');
+  const cancelBtn = document.getElementById('cancelCostModalBtn');
+  const closeBtn = document.getElementById('closeCostModalBtn');
+  if (!modal || !confirmBtn) return Promise.resolve(true);
+
+  const ramEl = document.getElementById('costModalRam');
+  const multEl = document.getElementById('costModalMult');
+  const slotEl = document.getElementById('costModalSlots');
+  const breakdownEl = document.getElementById('costModalBreakdown');
+  const tipsEl = document.getElementById('costModalTips');
+
+  if (ramEl) ramEl.textContent = `+${est.extraRamGB.toFixed(1)} GB`;
+  if (multEl) multEl.textContent = `~${est.multiplier.toFixed(2)}x`;
+  if (slotEl) slotEl.textContent = `${est.slotCount}-Slot${est.isMasked ? ' (Masked)' : ''}`;
+  if (breakdownEl) {
+    breakdownEl.textContent = `Active workload (${est.tierLabel}): ${est.channels.join(' + ')} · Batch x${est.batchCount}.`;
+  }
+  if (tipsEl) {
+    tipsEl.innerHTML = '';
+    if (est.tips.length > 0) {
+      est.tips.forEach((tip) => {
+        const div = document.createElement('div');
+        div.className = 'cost-modal-tip-item';
+        div.textContent = `💡 ${tip}`;
+        tipsEl.appendChild(div);
+      });
+      tipsEl.classList.remove('hidden');
     } else {
-      badge.textContent = `${count} Active`;
-      badge.classList.remove('hidden');
+      tipsEl.classList.add('hidden');
     }
   }
-  syncStylePresetLock();
+
+  modal.classList.remove('hidden');
+  return new Promise((resolve) => {
+    const finish = (accepted) => {
+      modal.classList.add('hidden');
+      confirmBtn.removeEventListener('click', onConfirm);
+      cancelBtn?.removeEventListener('click', onCancel);
+      closeBtn?.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onEsc);
+      resolve(accepted);
+    };
+    const onConfirm = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (ev) => {
+      if (ev.target === modal) finish(false);
+    };
+    const onEsc = (ev) => {
+      if (ev.key === 'Escape') finish(false);
+    };
+
+    confirmBtn.addEventListener('click', onConfirm);
+    cancelBtn?.addEventListener('click', onCancel);
+    closeBtn?.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onEsc);
+  });
 }
 
 function syncStylePresetLock() {
   const presetSelect = document.getElementById('presetSelect');
+  hiresEnabledInput?.addEventListener('change', () => {
+    syncCanvasAndDpiSummary();
+    refreshCostEstimator();
+  });
+  detailerEnabledInput?.addEventListener('change', refreshCostEstimator);
+  document.getElementById('styleBlendModeSelect')?.addEventListener('change', refreshCostEstimator);
+  document.getElementById('batchCountSelect')?.addEventListener('change', refreshCostEstimator);
+
   const genStyleBtn = document.getElementById('generateStyleFromRefBtn');
   const formGroup = document.getElementById('presetFormGroup') || presetSelect?.closest('.form-group');
-  const isLocked = Boolean(refState.styleDataURL);
+  const isLocked = refState.styleItems.length > 0;
   if (genStyleBtn) {
     genStyleBtn.classList.toggle('hidden', !isLocked);
   }
@@ -367,8 +909,9 @@ function refreshPresetPreviewText() {
   const negativePreview = document.getElementById('presetNegativePreview');
   if (!presetSelect || !presetPreview) return;
 
-  if (refState.styleDataURL) {
-    presetPreview.textContent = 'Disabled: Style is extracted directly from your Style Reference Image.';
+  const hasStyleRef = refState.styleItems.length > 0;
+  if (hasStyleRef) {
+    presetPreview.textContent = 'Disabled: Style is extracted directly from your Style Reference Images.';
   } else {
     const selected = state.presets.find(p => p.id === presetSelect.value);
     presetPreview.textContent = (selected && selected.positive_suffix)
@@ -377,7 +920,7 @@ function refreshPresetPreviewText() {
   }
 
   if (negativePreview) {
-    const effective = refState.styleDataURL
+    const effective = hasStyleRef
       ? state.presets.find(p => p.id === 'raw_custom')
       : state.presets.find(p => p.id === presetSelect.value);
     negativePreview.textContent = (effective && effective.negative_prompt)

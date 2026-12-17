@@ -6,6 +6,18 @@
     "batch_pause_ms": 300,
     "default_width": 1024,
     "default_height": 1024,
+    "default_dpi": 72,
+    "dpi_options": [72, 150, 300, 600],
+    "canvas_presets": [
+      {"id": "1_1", "label": "1:1 — 1024×1024 (Square)", "width": 1024, "height": 1024},
+      {"id": "2_3", "label": "2:3 — 832×1216 (Portrait)", "width": 832, "height": 1216},
+      {"id": "3_2", "label": "3:2 — 1216×832 (Landscape)", "width": 1216, "height": 832},
+      {"id": "3_4", "label": "3:4 — 896×1152 (Print Poster)", "width": 896, "height": 1152},
+      {"id": "4_3", "label": "4:3 — 1152×896 (Classic Print)", "width": 1152, "height": 896},
+      {"id": "9_16", "label": "9:16 — 768×1344 (Vertical / Story)", "width": 768, "height": 1344},
+      {"id": "16_9", "label": "16:9 — 1344×768 (Widescreen)", "width": 1344, "height": 768},
+      {"id": "21_9", "label": "21:9 — 1536×640 (Cinematic)", "width": 1536, "height": 640}
+    ],
     "max_random_seed": 2147483647
   },
   "paths": {
@@ -42,7 +54,24 @@
     "default_style_strength": 0.9,
     "default_subject_strength": 0.75,
     "style_layout_ratio": 0.45,
-    "max_upload_mb": 15
+    "max_upload_mb": 15,
+    "max_style_images": 4,
+    "max_subject_images": 5,
+    "default_style_blend_mode": "balanced",
+    "fg_model_repo": "",
+    "fg_model_file": "u2netp.onnx",
+    "cost": {
+      "encoder_ram_gb": 2.5,
+      "slot_ram_gb": 0.35,
+      "per_style_balanced_mult": 0.03,
+      "per_style_fusion_mult": 0.07,
+      "base_subject_mult": 0.15,
+      "per_masked_subject_mult": 0.18,
+      "hires_mult": 1.45,
+      "detailer_mult": 1.15,
+      "confirm_multiplier": 1.45,
+      "confirm_min_images": 3
+    }
   },
   "huggingface": {
     "base_url": "https://huggingface.co",

@@ -39,100 +39,6 @@
       >armored dire wolf with broadsword</textarea>
     </div>
 
-    <!-- Style Preset Selector (Grouped Accordion) -->
-    <div class="form-group" id="presetFormGroup">
-      <label>Commercial Style Preset</label>
-      <input type="hidden" id="presetSelect" name="preset_id" value="">
-      <div id="presetSelectedBar" class="preset-selected-bar" title="Currently selected style preset">
-        <span class="preset-selected-tag">Active</span>
-        <span id="presetSelectedName" class="preset-selected-name">Loading styles...</span>
-      </div>
-      <div id="presetAccordion" class="preset-accordion" role="region" aria-label="Style preset categories">
-        <!-- Populated dynamically via /api/presets -->
-      </div>
-      <div id="presetSuffixPreview" class="preset-preview-text"></div>
-    </div>
-    </div>
-
-    <!-- Tab 2: Parameters (Reference Images, Negative, Canvas, Sampler, Hires, LoRA, ADetailer) -->
-    <div id="genTabParams" class="gen-tab-content" role="tabpanel">
-    <!-- Image Reference Conditioning (Style Transfer & Subject/Pet Identity) -->
-    <details id="refConditioningDetails" class="accordion-group ref-accordion">
-      <summary class="accordion-summary ref-summary">
-        <span>🖼️ Reference Images (Style &amp; Subject)</span>
-        <span id="refActiveBadge" class="ref-active-pill hidden">0 Active</span>
-      </summary>
-      <div class="accordion-content ref-accordion-body">
-        <!-- 1. Reference Style Image -->
-        <div class="ref-slot-card">
-          <div class="ref-slot-header">
-            <span class="ref-slot-title">🎨 Style Reference Image</span>
-            <button type="button" id="clearStyleRefBtn" class="ref-clear-btn hidden" title="Remove style image">✕ Clear</button>
-          </div>
-          <p class="ref-slot-hint">Mimics brushwork, line art, rendering, color tone &amp; composition of the uploaded artwork.</p>
-
-          <div id="styleDropzone" class="ref-dropzone" tabindex="0">
-            <input type="file" id="styleFileInput" accept="image/*" class="hidden-file-input">
-            <div id="styleEmptyPrompt" class="ref-drop-empty">
-              <span class="ref-drop-icon">🖌️</span>
-              <span>Drop style artwork or <strong>click to browse</strong></span>
-            </div>
-            <div id="stylePreviewBox" class="ref-preview-box hidden">
-              <img id="styleRefPreviewImg" src="" alt="Style Reference">
-              <span id="styleRefFilename" class="ref-filename"></span>
-            </div>
-          </div>
-
-          <div id="styleStrengthWrap" class="ref-slider-wrap hidden">
-            <div class="slider-label">
-              <span>Style Mimicry Strength</span>
-              <span id="styleStrengthVal">0.90</span>
-            </div>
-            <input type="range" id="styleStrengthInput" min="0.20" max="1.40" value="0.90" step="0.05">
-          </div>
-
-          <button
-            type="button"
-            id="generateStyleFromRefBtn"
-            class="btn-subtle ref-generate-style-btn hidden"
-            title="Analyze this reference image and create a reusable style preset"
-          >
-            <span class="btn-spinner hidden" id="analyzeStyleSpinner"></span>
-            <span id="analyzeStyleBtnText">✨ Generate Style</span>
-          </button>
-        </div>
-
-        <!-- 2. Subject / Person / Pet Reference Image -->
-        <div class="ref-slot-card">
-          <div class="ref-slot-header">
-            <span class="ref-slot-title">👤 Subject / Pet Reference</span>
-            <button type="button" id="clearSubjectRefBtn" class="ref-clear-btn hidden" title="Remove subject image">✕ Clear</button>
-          </div>
-          <p class="ref-slot-hint">Preserves a person's portrait, pet, or character in the generated scene.</p>
-
-          <div id="subjectDropzone" class="ref-dropzone" tabindex="0">
-            <input type="file" id="subjectFileInput" accept="image/*" class="hidden-file-input">
-            <div id="subjectEmptyPrompt" class="ref-drop-empty">
-              <span class="ref-drop-icon">🐾</span>
-              <span>Drop portrait / pet photo or <strong>click to browse</strong></span>
-            </div>
-            <div id="subjectPreviewBox" class="ref-preview-box hidden">
-              <img id="subjectRefPreviewImg" src="" alt="Subject Reference">
-              <span id="subjectRefFilename" class="ref-filename"></span>
-            </div>
-          </div>
-
-          <div id="subjectStrengthWrap" class="ref-slider-wrap hidden">
-            <div class="slider-label">
-              <span>Subject Identity Fidelity</span>
-              <span id="subjectStrengthVal">0.75</span>
-            </div>
-            <input type="range" id="subjectStrengthInput" min="0.20" max="1.20" value="0.75" step="0.05">
-          </div>
-        </div>
-      </div>
-    </details>
-
     <!-- Negative Prompt (Collapsible) -->
     <details class="accordion-group">
       <summary class="accordion-summary">Negative Prompt & Constraints</summary>
@@ -154,26 +60,177 @@
       </div>
     </details>
 
-    <!-- Canvas Dimensions -->
-    <div class="form-group">
-      <label>Canvas Resolution</label>
-      <div class="dimension-selector">
-        <button type="button" class="dim-btn active" data-w="1024" data-h="1024">
-          <span class="dim-ratio">1:1</span>
-          <span class="dim-size">1024x1024</span>
-        </button>
-        <button type="button" class="dim-btn" data-w="832" data-h="1216">
-          <span class="dim-ratio">2:3</span>
-          <span class="dim-size">832x1216</span>
-        </button>
-        <button type="button" class="dim-btn" data-w="1216" data-h="832">
-          <span class="dim-ratio">3:2</span>
-          <span class="dim-size">1216x832</span>
-        </button>
+    <!-- Style Preset Selector (Grouped Accordion) -->
+    <div class="form-group" id="presetFormGroup">
+      <label>Commercial Style Preset</label>
+      <input type="hidden" id="presetSelect" name="preset_id" value="">
+      <div id="presetSelectedBar" class="preset-selected-bar" title="Currently selected style preset">
+        <span class="preset-selected-tag">Active</span>
+        <span id="presetSelectedName" class="preset-selected-name">Loading styles...</span>
       </div>
-      <input type="hidden" id="widthInput" name="width" value="1024">
-      <input type="hidden" id="heightInput" name="height" value="1024">
+      <div id="presetAccordion" class="preset-accordion" role="region" aria-label="Style preset categories">
+        <!-- Populated dynamically via /api/presets -->
+      </div>
+      <div id="presetSuffixPreview" class="preset-preview-text"></div>
     </div>
+    </div>
+
+    <!-- Tab 2: Parameters (Reference Images, Canvas, Sampler, Hires, LoRA, ADetailer) -->
+    <div id="genTabParams" class="gen-tab-content" role="tabpanel">
+    <!-- Style Reference Conditioning (Independent Dropdown) -->
+    <details id="styleRefDetails" class="accordion-group ref-accordion ref-accordion-style">
+      <summary class="accordion-summary ref-summary">
+        <span>🎨 Style Reference Images</span>
+        <span id="styleRefActiveBadge" class="ref-active-pill hidden">0 Active</span>
+      </summary>
+      <div class="accordion-content ref-accordion-body">
+        <div class="ref-slot-card">
+          <div class="ref-slot-header">
+            <span class="ref-slot-title">🎨 Style Reference Images (Max <span id="styleMaxLabel">4</span>)</span>
+            <button type="button" id="clearStyleRefBtn" class="ref-clear-btn hidden" title="Remove all style images">✕ Clear All</button>
+          </div>
+          <p class="ref-slot-hint">Upload 1–4 style artworks to blend brushwork, color tone, lighting &amp; composition.</p>
+
+          <div id="styleDropzone" class="ref-dropzone" tabindex="0">
+            <input type="file" id="styleFileInput" accept="image/*" multiple class="hidden-file-input">
+            <div id="styleEmptyPrompt" class="ref-drop-empty">
+              <span class="ref-drop-icon">🖌️</span>
+              <span>Drop 1–4 style artworks or <strong>click to browse</strong></span>
+            </div>
+            <div id="styleAddMorePrompt" class="ref-drop-empty ref-drop-add hidden">
+              <span>+ Add another style artwork (<span id="styleSlotCounter">1/4</span>)</span>
+            </div>
+          </div>
+
+          <div id="styleItemsList" class="ref-items-list hidden"></div>
+
+          <div id="styleBlendModeWrap" class="form-group ref-blend-mode-wrap hidden">
+            <label for="styleBlendModeSelect">Multi-Style Blend Mode</label>
+            <select id="styleBlendModeSelect">
+              <option value="balanced" selected>Balanced Blend (Common + Distinct, Fast)</option>
+              <option value="fusion">Multi-Token Fusion (Full Detail, +7%/img)</option>
+            </select>
+          </div>
+
+          <div id="styleStrengthWrap" class="ref-slider-wrap hidden">
+            <div class="slider-label">
+              <span>Style Mimicry Strength</span>
+              <span id="styleStrengthVal">0.90</span>
+            </div>
+            <input type="range" id="styleStrengthInput" min="0.20" max="1.40" value="0.90" step="0.05">
+          </div>
+
+          <button
+            type="button"
+            id="generateStyleFromRefBtn"
+            class="btn-subtle ref-generate-style-btn hidden"
+            title="Analyze the primary style reference image and create a reusable style preset"
+          >
+            <span class="btn-spinner hidden" id="analyzeStyleSpinner"></span>
+            <span id="analyzeStyleBtnText">✨ Generate Style</span>
+          </button>
+        </div>
+      </div>
+    </details>
+
+    <!-- Subject / Pet / Object Reference Conditioning (Independent Dropdown) -->
+    <details id="subjectRefDetails" class="accordion-group ref-accordion ref-accordion-subject">
+      <summary class="accordion-summary ref-summary">
+        <span>👤 Subject / Pet / Object Reference</span>
+        <span id="subjectRefActiveBadge" class="ref-active-pill ref-active-pill-subject hidden">0 Active</span>
+      </summary>
+      <div class="accordion-content ref-accordion-body">
+        <div class="ref-slot-card">
+          <div class="ref-slot-header">
+            <span class="ref-slot-title">👤 Subject / Pet / Object (Max <span id="subjectMaxLabel">5</span>)</span>
+            <button type="button" id="clearSubjectRefBtn" class="ref-clear-btn hidden" title="Remove all subject images">✕ Clear All</button>
+          </div>
+          <p class="ref-slot-hint">Upload 1–5 people, pets, fruits, or objects — auto-isolated and composed into one scene.</p>
+
+          <div id="subjectDropzone" class="ref-dropzone" tabindex="0">
+            <input type="file" id="subjectFileInput" accept="image/*" multiple class="hidden-file-input">
+            <div id="subjectEmptyPrompt" class="ref-drop-empty">
+              <span class="ref-drop-icon">🐾</span>
+              <span>Drop 1–5 people, pets, or objects or <strong>click to browse</strong></span>
+            </div>
+            <div id="subjectAddMorePrompt" class="ref-drop-empty ref-drop-add hidden">
+              <span>+ Add another subject/object (<span id="subjectSlotCounter">1/5</span>)</span>
+            </div>
+          </div>
+
+          <div id="subjectItemsList" class="ref-items-list hidden"></div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Live GPU/RAM & Latency Cost Estimator -->
+    <div id="refCostBar" class="ref-cost-bar hidden" aria-live="polite">
+      <div class="ref-cost-header">
+        <span class="ref-cost-title">⚡ Estimated Load</span>
+        <span id="refCostTierBadge" class="ref-cost-tier tier-low">Low</span>
+      </div>
+      <div class="ref-cost-metrics">
+        <div class="ref-cost-metric">
+          <span class="ref-cost-metric-lbl">Extra RAM</span>
+          <span id="refCostRamVal" class="ref-cost-metric-val">+0.0 GB</span>
+        </div>
+        <div class="ref-cost-metric">
+          <span class="ref-cost-metric-lbl">Render Time</span>
+          <span id="refCostMultVal" class="ref-cost-metric-val">~1.00x</span>
+        </div>
+        <div class="ref-cost-metric">
+          <span class="ref-cost-metric-lbl">IP-Adapter</span>
+          <span id="refCostSlotVal" class="ref-cost-metric-val">2-Slot</span>
+        </div>
+      </div>
+      <div id="refCostChannels" class="ref-cost-channels"></div>
+    </div>
+
+    <!-- Canvas Resolution (Dropdown) -->
+    <details id="canvasResDetails" class="accordion-group">
+      <summary class="accordion-summary ref-summary">
+        <span>📐 Canvas Resolution</span>
+        <span id="canvasResBadge" class="badge">1024×1024</span>
+      </summary>
+      <div class="accordion-content">
+        <div class="form-group">
+          <label for="canvasPresetSelect">Aspect Ratio &amp; Bucket</label>
+          <select id="canvasPresetSelect" aria-label="Canvas resolution preset">
+            <option value="1_1" selected>1:1 — 1024×1024 (Square)</option>
+          </select>
+        </div>
+        <div id="customCanvasRow" class="form-row hidden">
+          <div class="form-group flex-1">
+            <label for="customWidthInput">Width (px)</label>
+            <input type="number" id="customWidthInput" min="512" max="2048" step="8" value="1024">
+          </div>
+          <div class="form-group flex-1">
+            <label for="customHeightInput">Height (px)</label>
+            <input type="number" id="customHeightInput" min="512" max="2048" step="8" value="1024">
+          </div>
+        </div>
+        <input type="hidden" id="widthInput" name="width" value="1024">
+        <input type="hidden" id="heightInput" name="height" value="1024">
+      </div>
+    </details>
+
+    <!-- Output DPI & Post-Process (Dropdown) -->
+    <details id="outputDpiDetails" class="accordion-group">
+      <summary class="accordion-summary ref-summary">
+        <span>🖨️ Output DPI &amp; Post-Process</span>
+        <span id="outputDpiBadge" class="badge">72 DPI</span>
+      </summary>
+      <div class="accordion-content">
+        <div class="form-group">
+          <label for="outputDpiSelect">Output DPI (Metadata)</label>
+          <select id="outputDpiSelect" name="dpi" aria-label="Output DPI">
+            <option value="72" selected>72 DPI (Default / Screen)</option>
+          </select>
+        </div>
+        <div id="dpiPrintSizeHint" class="dpi-print-hint"></div>
+        <p class="ref-slot-hint">Writes DPI metadata on save (72 DPI default). Reserved for future post-processing &amp; upscaling tools.</p>
+      </div>
+    </details>
 
     <!-- Batch Count & Randomness -->
     <div class="form-row">
